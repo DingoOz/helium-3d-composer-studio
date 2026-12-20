@@ -418,7 +418,10 @@ wss.on('connection', (ws) => {
     } else if (msg.type === 'direct_tool') {
       // Direct manual UI controls (play/pause, mute, BPM, clear, mixer, piano roll, sections)
       try {
-        executeDawTool(session, msg.tool, msg.args || {});
+        const result = executeDawTool(session, msg.tool, msg.args || {});
+        if (result?.ok === false) {
+          ws.send(JSON.stringify({ type: 'error', error: result.error || 'Studio command failed.' }));
+        }
       } catch (err) {
         ws.send(JSON.stringify({ type: 'error', error: err.message }));
       }

@@ -145,6 +145,19 @@ describe('Issue #12: Undo / Redo snapshot history and named takes', () => {
     }
 
     try {
+      const emptyUndo = await rpc('tools/call', { name: 'session_undo' });
+      assert.equal(emptyUndo.result.isError, true);
+      assert.equal(JSON.parse(emptyUndo.result.content[0].text).error, 'Nothing to undo.');
+
+      const missing = await rpc('tools/call', {
+        name: 'session_restore_take',
+        arguments: { name: 'Missing' },
+      });
+      assert.equal(missing.result.isError, true);
+      assert.match(JSON.parse(missing.result.content[0].text).error, /Missing/);
+      const read = await rpc('tools/call', { name: 'session_get_state' });
+      assert.equal(read.result.isError, false);
+
       // Compose harmony -> save take -> add drums -> undo -> redo -> restore take
       await rpc('tools/call', { name: 'compose_generate_harmony', arguments: { instrument: 'organ' } });
       const saveResp = await rpc('tools/call', {
