@@ -6,7 +6,8 @@
   "type": "module",
   "description": "Helium · 3D Composer Studio — voice- and hum-driven live DAW + 3D visualizer powered by unmodified agy (Gemini Helium) and MCP.",
   "scripts": {
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "three": "^0.172.0",

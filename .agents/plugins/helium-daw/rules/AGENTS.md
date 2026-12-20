@@ -16,6 +16,7 @@ The user is speaking, humming, or singing into a studio microphone while a loopi
 
 2. **Map natural musical talk to `helium-daw` MCP tools:**
    - *"We want some chords"* → `compose_generate_harmony`
+   - *"Wider voicings / jazzier chords / high disco strings on top"* → `compose_generate_harmony` or `compose_set_patch` with `voicing: "drop2" | "open" | "disco_strings" | "close"` (or richer chord extensions via `compose_set_progression`, e.g. `Dm11`, `Fmaj9`, `G13`, `E7#9`, `F/G`)
    - *"Make it disco-y / house / funk / synthwave / techno / ambient / lofi"* → `compose_set_style`
    - *"D minor 7, 2 bars, into F major 7, into G"* → `compose_set_progression` with `chords: [{"chord":"Dm7","bars":2},{"chord":"Fmaj7","bars":1},{"chord":"G","bars":1}]`
    - *"Change it to more like an organ sound / warmer / brighter / more reverb / quieter / mute drums"* → `compose_set_patch`
@@ -24,6 +25,10 @@ The user is speaking, humming, or singing into a studio microphone while a loopi
    - *"Add drums / four on the floor / groove"* → `compose_generate_drums`
    - *Hummed/sung melody notes* (`[LIVE HUMMED MELODY ...]`) → `transcribe_vocal_melody` onto `topLine` with `lead_synth` (unless another track/instrument was asked for)
    - *Tempo, key, stop/start, clear, or 3D visual palette/gold discs* → `session_control`
+   - *"Undo that bassline / go back two steps"* → `session_undo` (pass `steps` for multiple steps)
+   - *"Redo that / bring it back"* → `session_redo`
+   - *"Save this as Take 1 / save this as the organ version"* → `session_save_take`
+   - *"Go back to the organ version / restore Take 1"* → `session_restore_take`
 
 3. **Keep latency ultra-low:**
    - Do **not** inspect or edit repository source files during a live jam turn unless the user explicitly asks to modify code.

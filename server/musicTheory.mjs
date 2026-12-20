@@ -81,18 +81,149 @@ export function snapMidiToKey(midi, keyStr) {
   return midi + bestDelta;
 }
 
+export const VOICING_STYLES = ['close', 'drop2', 'open', 'disco_strings'];
+
+export function normalizeVoicingStyle(voicing) {
+  const v = String(voicing || 'close').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (v === 'drop_2' || v === 'drop2' || v === 'jazz' || v === 'jazzy') return 'drop2';
+  if (v === 'open' || v === 'wide' || v === 'spread') return 'open';
+  if (v === 'disco_strings' || v === 'strings' || v === 'high_strings') return 'disco_strings';
+  return 'close';
+}
+
+function parsePitchClass(noteToken) {
+  const m = String(noteToken || '').trim().match(/^([A-Ga-g])([#b]?)$/);
+  if (!m) return -1;
+  let name = m[1].toUpperCase() + (m[2] || '');
+  if (FLAT_TO_SHARP[name]) name = FLAT_TO_SHARP[name];
+  return NOTE_NAMES.indexOf(name);
+}
+
+function parseChordIntervals(qualityRaw) {
+  // Normalize whitespace, Unicode symbols, and optional parentheses e.g. 7(#9), m7(b5), maj7(#11)
+  const q = String(qualityRaw || '')
+    .trim()
+    .replace(/\s+/g, '')
+    .replace(/♭/g, 'b')
+    .replace(/♯/g, '#')
+    .replace(/[()]/g, '');
+  const ql = q.toLowerCase();
+
+  if (!ql || ql === 'maj' || ql === 'major') return [0, 4, 7];
+
+  // Power chord
+  if (ql === '5') return [0, 7];
+
+  // Diminished / half-diminished
+  if (ql.startsWith('dim7') || ql.startsWith('°7') || ql.startsWith('o7')) return [0, 3, 6, 9];
+  if (ql.startsWith('dim') || ql.startsWith('°') || ql === 'o') return [0, 3, 6];
+  if (ql.startsWith('m7b5') || ql.startsWith('min7b5') || ql.startsWith('-7b5') || ql.startsWith('ø')) {
+    return [0, 3, 6, 10];
+  }
+
+  // Augmented
+  if (ql.startsWith('aug7') || ql.startsWith('+7') || ql.startsWith('7#5') || ql.startsWith('7+5')) {
+    return [0, 4, 8, 10];
+  }
+  if (ql.startsWith('augmaj7') || ql.startsWith('+maj7') || ql.startsWith('maj7#5')) {
+    return [0, 4, 8, 11];
+  }
+  if (ql.startsWith('aug') || ql.startsWith('+')) return [0, 4, 8];
+
+  // Major 7 / 9 / 11 / 13 (check uppercase M7/M9/M13 before lowercase minor!)
+  const isExplicitMajor =
+    ql.startsWith('maj') ||
+    q.startsWith('M7') ||
+    q.startsWith('M9') ||
+    q.startsWith('M11') ||
+    q.startsWith('M13') ||
+    q.startsWith('Δ');
+
+  if (isExplicitMajor) {
+    if (ql.includes('13')) {
+      const ivs = [0, 4, 7, 11, 14, 21];
+      if (ql.includes('#11')) ivs.push(18);
+      return ivs;
+    }
+    if (ql.includes('#11') && ql.includes('9')) return [0, 4, 7, 11, 14, 18];
+    if (ql.includes('#11')) return [0, 4, 7, 11, 18];
+    if (ql.includes('11')) return [0, 4, 7, 11, 14, 18];
+    if (ql.includes('9')) return [0, 4, 7, 11, 14];
+    if (ql.includes('7') || q.startsWith('Δ')) return [0, 4, 7, 11];
+    return [0, 4, 7];
+  }
+
+  // Minor family (m, min, -)
+  const isMinor = ql.startsWith('min') || ql.startsWith('-') || (ql.startsWith('m') && !ql.startsWith('maj'));
+  if (isMinor) {
+    if (ql.includes('maj9') || ql.includes('M9')) return [0, 3, 7, 11, 14];
+    if (ql.includes('maj7') || q.includes('M7') || ql.includes('Δ')) return [0, 3, 7, 11];
+    if (ql.includes('6/9') || ql.includes('69')) return [0, 3, 7, 9, 14];
+    if (ql.includes('13')) return [0, 3, 7, 10, 14, 21];
+    if (ql.includes('11')) return [0, 3, 7, 10, 14, 17];
+    if (ql.includes('add9')) return [0, 3, 7, 14];
+    if (ql.includes('9')) return [0, 3, 7, 10, 14];
+    if (ql.includes('7')) return [0, 3, 7, 10];
+    if (ql.includes('6')) return [0, 3, 7, 9];
+    return [0, 3, 7];
+  }
+
+  // Suspended chords
+  if (ql.startsWith('13sus4') || ql.startsWith('13sus')) return [0, 5, 7, 10, 14, 21];
+  if (ql.startsWith('9sus4') || ql.startsWith('9sus')) return [0, 5, 7, 10, 14];
+  if (ql.startsWith('7sus4') || ql.startsWith('7sus')) return [0, 5, 7, 10];
+  if (ql.startsWith('7sus2')) return [0, 2, 7, 10];
+  if (ql.startsWith('sus2')) return [0, 2, 7];
+  if (ql.startsWith('sus4') || ql.startsWith('sus')) return [0, 5, 7];
+
+  // Dominant altered / extended chords
+  if (ql.startsWith('7alt')) return [0, 4, 10, 13, 15, 20];
+  if (ql.startsWith('7#9b13') || ql.startsWith('7b13#9')) return [0, 4, 10, 15, 20];
+  if (ql.startsWith('7b9b13') || ql.startsWith('7b13b9')) return [0, 4, 10, 13, 20];
+  if (ql.startsWith('7#9')) return [0, 4, 7, 10, 15];
+  if (ql.startsWith('7b9')) return [0, 4, 7, 10, 13];
+  if (ql.startsWith('7#11')) return [0, 4, 7, 10, 14, 18];
+  if (ql.startsWith('7b13')) return [0, 4, 7, 10, 20];
+  if (ql.startsWith('7b5')) return [0, 4, 6, 10];
+  if (ql.startsWith('13#11')) return [0, 4, 7, 10, 14, 18, 21];
+  if (ql.startsWith('13b9')) return [0, 4, 7, 10, 13, 21];
+  if (ql.startsWith('13')) return [0, 4, 7, 10, 14, 21];
+  if (ql.startsWith('11')) return [0, 4, 7, 10, 14, 17];
+  if (ql.startsWith('9#11')) return [0, 4, 7, 10, 14, 18];
+  if (ql.startsWith('9')) return [0, 4, 7, 10, 14];
+  if (ql.startsWith('7')) return [0, 4, 7, 10];
+
+  // 6/9, add9, 6
+  if (ql.startsWith('6/9') || ql.startsWith('69')) return [0, 4, 7, 9, 14];
+  if (ql.startsWith('add9')) return [0, 4, 7, 14];
+  if (ql.startsWith('add11')) return [0, 4, 7, 17];
+  if (ql.startsWith('6')) return [0, 4, 7, 9];
+
+  return [0, 4, 7];
+}
+
 export function parseChordSymbol(symbol, baseOctave = 4) {
   const raw = String(symbol || 'Dm7').trim();
-  const slashParts = raw.split('/');
-  const main = slashParts[0].trim();
-  const bassOverride = slashParts[1]?.trim();
+
+  // Distinguish chord quality `6/9` from slash bass like `F/G` or `Dm7/G`
+  let main = raw;
+  let bassOverride = null;
+  const slashMatch = raw.match(/^(.*?)\/([A-Ga-g][#b]?)$/);
+  if (slashMatch) {
+    main = slashMatch[1].trim();
+    bassOverride = slashMatch[2].trim();
+  }
 
   const m = main.match(/^([A-Ga-g])([#b]?)(.*)$/);
   if (!m) {
     return {
       symbol: 'Dm7',
       rootPc: 2,
+      bassPc: 2,
       bassMidi: 38,
+      slashBass: false,
+      intervals: [0, 3, 7, 10],
+      pitchClasses: [2, 5, 9, 0],
       midiNotes: [62, 65, 69, 72],
     };
   }
@@ -100,50 +231,223 @@ export function parseChordSymbol(symbol, baseOctave = 4) {
   let rootName = m[1].toUpperCase() + (m[2] || '');
   if (FLAT_TO_SHARP[rootName]) rootName = FLAT_TO_SHARP[rootName];
   const rootPc = Math.max(0, NOTE_NAMES.indexOf(rootName));
-  const q = (m[3] || '').trim();
-  const ql = q.toLowerCase();
+  const intervals = parseChordIntervals(m[3] || '');
 
-  let intervals = [0, 4, 7]; // major triad default
-  if (ql.startsWith('dim7')) intervals = [0, 3, 6, 9];
-  else if (ql.startsWith('dim') || ql.startsWith('°')) intervals = [0, 3, 6];
-  else if (ql.startsWith('aug') || ql.startsWith('+')) intervals = [0, 4, 8];
-  else if (ql.startsWith('m7b5') || ql.startsWith('ø')) intervals = [0, 3, 6, 10];
-  else if (ql.startsWith('m9')) intervals = [0, 3, 7, 10, 14];
-  else if (ql.startsWith('m11')) intervals = [0, 3, 7, 10, 14, 17];
-  else if (ql.startsWith('mmaj7') || ql.startsWith('minmaj7')) intervals = [0, 3, 7, 11];
-  else if (ql.startsWith('m7') || ql.startsWith('min7') || ql.startsWith('-7')) intervals = [0, 3, 7, 10];
-  else if (ql.startsWith('m6') || ql.startsWith('min6')) intervals = [0, 3, 7, 9];
-  else if (ql.startsWith('m') && !ql.startsWith('maj')) intervals = [0, 3, 7];
-  else if (ql.startsWith('maj9')) intervals = [0, 4, 7, 11, 14];
-  else if (ql.startsWith('maj7') || ql.startsWith('M7') || ql.startsWith('Δ')) intervals = [0, 4, 7, 11];
-  else if (ql.startsWith('9')) intervals = [0, 4, 7, 10, 14];
-  else if (ql.startsWith('7sus4')) intervals = [0, 5, 7, 10];
-  else if (ql.startsWith('7')) intervals = [0, 4, 7, 10];
-  else if (ql.startsWith('sus2')) intervals = [0, 2, 7];
-  else if (ql.startsWith('sus4') || ql.startsWith('sus')) intervals = [0, 5, 7];
-  else if (ql.startsWith('add9')) intervals = [0, 4, 7, 14];
-  else if (ql.startsWith('6')) intervals = [0, 4, 7, 9];
+  // Deduplicated chord pitch classes (preserving harmonic priority)
+  const pitchClasses = [];
+  for (const iv of intervals) {
+    const pc = (rootPc + iv) % 12;
+    if (!pitchClasses.includes(pc)) pitchClasses.push(pc);
+  }
 
-  // Voice smoothly in a pleasant mid-range (around C4..G5)
+  // Root-position default voicing in mid-range (C4..G5)
   let rootMidi = (baseOctave + 1) * 12 + rootPc;
   if (rootMidi > 69) rootMidi -= 12;
 
   const midiNotes = intervals.map((iv) => rootMidi + iv);
 
   let bassPc = rootPc;
+  let slashBass = false;
   if (bassOverride) {
-    const bm = bassOverride.match(/^([A-Ga-g])([#b]?)/);
-    if (bm) {
-      let bn = bm[1].toUpperCase() + (bm[2] || '');
-      if (FLAT_TO_SHARP[bn]) bn = FLAT_TO_SHARP[bn];
-      const idx = NOTE_NAMES.indexOf(bn);
-      if (idx >= 0) bassPc = idx;
+    const parsedBass = parsePitchClass(bassOverride);
+    if (parsedBass >= 0) {
+      bassPc = parsedBass;
+      slashBass = parsedBass !== rootPc;
     }
   }
   let bassMidi = 36 + bassPc; // C2..B2
   if (bassMidi < 38) bassMidi += 12; // keep punchy D2..C#3
 
-  return { symbol: raw, rootPc, bassMidi, midiNotes };
+  return {
+    symbol: raw,
+    rootPc,
+    bassPc,
+    bassMidi,
+    slashBass,
+    intervals,
+    pitchClasses,
+    midiNotes,
+  };
+}
+
+function selectVoicingPitchClasses(chordInfo) {
+  const pcs = [...(chordInfo.pitchClasses || [])];
+  if (pcs.length <= 5) return pcs;
+  // For dense 6+ note chords (e.g. m11, 13), omit the redundant perfect 5th
+  // so keyboard voicings stay lush and uncluttered while keeping 3rd/7th/extensions.
+  const fifthPc = (chordInfo.rootPc + 7) % 12;
+  const filtered = pcs.filter((pc) => pc !== fifthPc);
+  return filtered.length >= 4 ? filtered.slice(0, 5) : pcs.slice(0, 5);
+}
+
+function buildCloseVoicingCandidates(pitchClasses, minMidi = 48, maxMidi = 79) {
+  const sortedPcs = [...new Set(pitchClasses)].sort((a, b) => a - b);
+  const n = sortedPcs.length;
+  if (n === 0) return [];
+  const seen = new Set();
+  const candidates = [];
+
+  for (let rot = 0; rot < n; rot++) {
+    const rotated = [];
+    for (let i = 0; i < n; i++) {
+      rotated.push(sortedPcs[(rot + i) % n]);
+    }
+    const bottomPc = rotated[0];
+    for (let oct = 2; oct <= 6; oct++) {
+      const startMidi = (oct + 1) * 12 + bottomPc;
+      if (startMidi < minMidi || startMidi > maxMidi) continue;
+      const voicing = [startMidi];
+      let curr = startMidi;
+      let valid = true;
+      for (let i = 1; i < n; i++) {
+        const pc = rotated[i];
+        let next = curr + ((pc - (curr % 12) + 12) % 12);
+        if (next <= curr) next += 12;
+        if (next > maxMidi) {
+          valid = false;
+          break;
+        }
+        voicing.push(next);
+        curr = next;
+      }
+      if (!valid) continue;
+      const key = voicing.join(',');
+      if (!seen.has(key)) {
+        seen.add(key);
+        candidates.push(voicing);
+      }
+    }
+  }
+  return candidates;
+}
+
+export function voicingMovementDistance(prevNotes, nextNotes) {
+  if (!Array.isArray(prevNotes) || !prevNotes.length || !Array.isArray(nextNotes) || !nextNotes.length) {
+    return 0;
+  }
+  const a = [...prevNotes].sort((x, y) => x - y);
+  const b = [...nextNotes].sort((x, y) => x - y);
+  if (a.length === b.length) {
+    let total = 0;
+    for (let i = 0; i < a.length; i++) {
+      total += Math.abs(a[i] - b[i]);
+    }
+    return total;
+  }
+  // Symmetric nearest-voice distance when chord cardinalities differ (e.g. Dm7 -> G)
+  let sumA = 0;
+  for (const x of a) {
+    let best = Infinity;
+    for (const y of b) best = Math.min(best, Math.abs(x - y));
+    sumA += best;
+  }
+  let sumB = 0;
+  for (const y of b) {
+    let best = Infinity;
+    for (const x of a) best = Math.min(best, Math.abs(y - x));
+    sumB += best;
+  }
+  return (sumA + sumB) / 2;
+}
+
+export function voiceLeadChord(
+  chordInfo,
+  prevMidiNotes = null,
+  { minMidi = 48, maxMidi = 79, targetCenter = 64 } = {},
+) {
+  const pcs = selectVoicingPitchClasses(chordInfo);
+  const candidates = buildCloseVoicingCandidates(pcs, minMidi, maxMidi);
+  if (candidates.length === 0) {
+    return [...(chordInfo.midiNotes || [62, 65, 69, 72])];
+  }
+
+  let bestVoicing = candidates[0];
+  let bestScore = Infinity;
+
+  for (const cand of candidates) {
+    const mean = cand.reduce((s, n) => s + n, 0) / cand.length;
+    const lowMinorSecondPenalty = cand.length >= 2 && cand[1] - cand[0] === 1 ? 1.5 : 0;
+
+    let score;
+    if (!prevMidiNotes || prevMidiNotes.length === 0) {
+      // Anchor first chord smoothly near targetCenter, slightly preferring root or slash bass on bottom
+      const preferredBottomPc = chordInfo.slashBass ? chordInfo.bassPc : chordInfo.rootPc;
+      const bottomBonus = cand[0] % 12 === preferredBottomPc ? -0.6 : 0;
+      score = Math.abs(mean - targetCenter) * 1.5 + lowMinorSecondPenalty + bottomBonus;
+    } else {
+      const moveCost = voicingMovementDistance(prevMidiNotes, cand);
+      // Gentle register gravity keeps long loops centered inside C3..G5 without drifting
+      const driftPenalty = Math.max(0, Math.abs(mean - targetCenter) - 6) * 0.45;
+      score = moveCost + driftPenalty + lowMinorSecondPenalty;
+    }
+
+    if (score < bestScore) {
+      bestScore = score;
+      bestVoicing = cand;
+    }
+  }
+
+  return bestVoicing;
+}
+
+export function applyVoicingStyle(closeVoicing, chordInfo, voicing = 'close', prevTopStrings = null) {
+  const style = normalizeVoicingStyle(voicing);
+  const base = [...closeVoicing].sort((a, b) => a - b);
+
+  if (style === 'close' || base.length < 3) {
+    return { midiNotes: base, topStrings: null };
+  }
+
+  if (style === 'drop2') {
+    const dropped = [...base];
+    const dropIdx = dropped.length >= 4 ? dropped.length - 2 : 1;
+    let shifted = dropped[dropIdx] - 12;
+    if (shifted < 45) {
+      // Shift chord up an octave first so drop-2 stays warm and clear above A2
+      for (let i = 0; i < dropped.length; i++) dropped[i] += 12;
+      shifted = dropped[dropIdx] - 12;
+    }
+    dropped[dropIdx] = shifted;
+    dropped.sort((a, b) => a - b);
+    return { midiNotes: dropped, topStrings: null };
+  }
+
+  if (style === 'open') {
+    const spread = [...base];
+    const dropIdx = spread.length >= 4 ? spread.length - 2 : 1;
+    if (spread[dropIdx] - 12 >= 45) {
+      spread[dropIdx] -= 12;
+    }
+    const topIdx = spread.length - 1;
+    if (spread[topIdx] + 12 <= 86) {
+      spread[topIdx] += 12;
+    }
+    spread.sort((a, b) => a - b);
+    return { midiNotes: [...new Set(spread)], topStrings: null };
+  }
+
+  // 'disco_strings': voice-led warm mid-register chord + soaring high string dyad (G4..C6)
+  const stringPcs = base.slice(-2).map((n) => n % 12);
+  const stringCandidates = buildCloseVoicingCandidates(stringPcs, 67, 84);
+  let topStrings = base.slice(-2).map((n) => (n + 12 <= 84 ? n + 12 : n));
+  if (stringCandidates.length > 0) {
+    let best = stringCandidates[0];
+    let bestCost = Infinity;
+    for (const cand of stringCandidates) {
+      const mean = (cand[0] + cand[cand.length - 1]) / 2;
+      const cost = prevTopStrings
+        ? voicingMovementDistance(prevTopStrings, cand) + Math.abs(mean - 76) * 0.25
+        : Math.abs(mean - 76);
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = cand;
+      }
+    }
+    topStrings = best;
+  }
+
+  const combined = [...new Set([...base, ...topStrings])].sort((a, b) => a - b);
+  return { midiNotes: combined, topStrings };
 }
 
 export function beatsToBeatLabel(beats) {
@@ -195,7 +499,16 @@ export function defaultProgressionForKey(keyStr = 'D minor') {
   ];
 }
 
-export function expandProgressionSlots(progression, totalBars = 4) {
+export function expandProgressionSlots(progression, totalBars = 4, options = {}) {
+  const {
+    voiceLead = true,
+    voicing = 'close',
+    minMidi = 48,
+    maxMidi = 79,
+    targetCenter = 64,
+  } = options || {};
+  const voicingStyle = normalizeVoicingStyle(voicing);
+
   const items = Array.isArray(progression) && progression.length > 0
     ? progression
     : [{ chord: 'Dm7', bars: 2 }, { chord: 'Fmaj7', bars: 1 }, { chord: 'G', bars: 1 }];
@@ -204,14 +517,33 @@ export function expandProgressionSlots(progression, totalBars = 4) {
   let cursorBeat = 0;
   const totalBeats = totalBars * 4;
   let idx = 0;
+  let prevCloseVoicing = null;
+  let prevTopStrings = null;
+
   while (cursorBeat < totalBeats - 0.001) {
     const item = items[idx % items.length];
     const chordSymbol = typeof item === 'string' ? item : item.chord || 'Dm7';
     const bars = typeof item === 'object' && Number(item.bars) > 0 ? Number(item.bars) : 1;
     const durBeats = Math.min(bars * 4, totalBeats - cursorBeat);
+    const parsed = parseChordSymbol(chordSymbol);
+
+    if (voiceLead) {
+      const closeVoicing = voiceLeadChord(parsed, prevCloseVoicing, {
+        minMidi,
+        maxMidi,
+        targetCenter,
+      });
+      const styled = applyVoicingStyle(closeVoicing, parsed, voicingStyle, prevTopStrings);
+      parsed.closeVoicing = closeVoicing;
+      parsed.midiNotes = styled.midiNotes;
+      parsed.voicing = voicingStyle;
+      prevCloseVoicing = closeVoicing;
+      prevTopStrings = styled.topStrings;
+    }
+
     slots.push({
       chord: chordSymbol,
-      parsed: parseChordSymbol(chordSymbol),
+      parsed,
       startBeat: cursorBeat,
       durationBeats: durBeats,
     });
@@ -221,8 +553,8 @@ export function expandProgressionSlots(progression, totalBars = 4) {
   return slots;
 }
 
-export function generateHarmonyNotes(progression, totalBars, bpm, style = 'disco') {
-  const slots = expandProgressionSlots(progression, totalBars);
+export function generateHarmonyNotes(progression, totalBars, bpm, style = 'disco', voicing = 'close') {
+  const slots = expandProgressionSlots(progression, totalBars, { voiceLead: true, voicing });
   const notes = [];
   const s = (style || 'disco').toLowerCase();
 

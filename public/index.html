@@ -24,6 +24,12 @@
 
         <div class="controls-bar">
           <button id="btn-play" class="pill-btn active" title="Space">▶ Playing</button>
+          <button id="btn-undo" class="pill-btn" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+          <button id="btn-redo" class="pill-btn" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
+          <button id="btn-save-take" class="pill-btn" title="Save current groove as a named Take">★ Save Take</button>
+          <select id="takes-select" class="pill-select" title="Restore a saved named Take">
+            <option value="">Takes (0)</option>
+          </select>
           <select id="model-select" class="pill-select" title="Gemini Helium Thinking Level (unmodified agy)">
             <option value="gemini-helium-low">gemini-helium-low (Fastest)</option>
             <option value="gemini-helium-medium">gemini-helium-medium</option>

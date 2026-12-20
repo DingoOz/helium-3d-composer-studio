@@ -134,6 +134,18 @@ body.projection-mode .prompt-dock {
   background: rgba(16, 12, 36, 0.86);
 }
 
+.pill-btn:disabled,
+.pill-select:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.pill-btn:disabled:hover,
+.pill-select:disabled:hover {
+  border-color: var(--border);
+  background: var(--glass);
+}
+
 .pill-btn.active {
   border-color: var(--cyan);
   color: #ffffff;
