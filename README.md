@@ -3,6 +3,8 @@
 > [!WARNING]
 > **Early Alpha Release** — This project is an experimental early alpha prototype. Expect rough edges, breaking changes, and evolving audio/visualizer features.
 
+![Helium · 3D Composer Studio](docs/screenshot.png)
+
 A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Google's Gemini Helium disco demo](https://x.com/Google/status/2134039753381285922), powered by **unmodified `agy` CLI (`gemini-helium`)** over an official local **MCP server** (TOS-compliant with your existing `agy` login).
 
 ## Architecture (TOS-Compliant)
