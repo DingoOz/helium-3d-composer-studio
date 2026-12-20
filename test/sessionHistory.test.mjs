@@ -123,6 +123,25 @@ describe('Issue #12: Undo / Redo snapshot history and named takes', () => {
     assert.equal(miss.takes.length, 2);
   });
 
+  it('skips existing take numbers after project restore without changing explicit overwrites', () => {
+    const original = new StudioSession();
+    original.sessionControl({ bpm: 88 });
+    original.saveTake();
+    original.saveTake({ name: 'TAKE 2' });
+
+    const restored = new StudioSession();
+    restored.importProjectJson(original.exportProjectJson());
+    restored.sessionControl({ bpm: 142 });
+    assert.equal(restored.saveTake({ name: '  ' }).take.name, 'Take 3');
+    assert.equal(restored.listTakes().length, 3);
+    assert.equal(restored.findTake('Take 1').state.bpm, 88);
+    assert.equal(restored.findTake('Take 2').state.bpm, 88);
+
+    restored.saveTake({ name: 'Take 1' });
+    assert.equal(restored.findTake('Take 1').state.bpm, 142);
+    assert.equal(restored.listTakes().length, 3);
+  });
+
   it('exposes session_undo, session_redo, session_save_take, session_restore_take over MCP JSON-RPC', async () => {
     const toolNames = DAW_TOOLS.map((t) => t.name);
     for (const expected of ['session_undo', 'session_redo', 'session_save_take', 'session_restore_take']) {

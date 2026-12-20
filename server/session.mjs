@@ -856,7 +856,13 @@ export class StudioSession extends EventEmitter {
   }
 
   saveTake({ name, description = '' } = {}) {
-    const cleanName = String(name || '').trim() || `Take ${this.nextTakeNumber++}`;
+    let cleanName = String(name || '').trim();
+    if (!cleanName) {
+      // Imported projects and manually named takes can already own this number.
+      do {
+        cleanName = `Take ${this.nextTakeNumber++}`;
+      } while (this.takes.has(cleanName.toLowerCase()));
+    }
     const key = cleanName.toLowerCase();
     const trackNames = Object.keys(this.state.tracks);
     const summary = `${this.state.session} · ${this.state.bpm} BPM · ${this.state.style} · ${trackNames.length} track${trackNames.length === 1 ? '' : 's'}`;
