@@ -98,8 +98,25 @@ let state = null;
 let audioUnlocked = false;
 const bootTime = performance.now();
 
-const visualizer = new StudioVisualizer(canvas);
+let visualizer = null;
+try {
+  visualizer = new StudioVisualizer(canvas);
+} catch (error) {
+  // Keep audio, setup, editing and exports usable without a WebGL context.
+  console.warn('3D visualization unavailable', error);
+  btnProject.disabled = true;
+  btnProject.textContent = '3D unavailable';
+  btnProject.title = 'Projection requires WebGL 2. Audio and editing are available.';
+  btnVisuals.disabled = true;
+  btnVisuals.title = 'Visualizer options require WebGL 2.';
+  statusPill.removeAttribute('title');
+  statusPill.style.cursor = 'default';
+}
 const drawer = new StudioDrawer(studioDrawerEl, {
+  onToggle: (open) => {
+    btnDrawer.classList.toggle('active', open);
+    btnDrawer.setAttribute('aria-expanded', String(open));
+  },
   onDirectTool: (tool, args) => {
     ensureAudioUnlocked();
     sendWs({ type: 'direct_tool', tool, args });
@@ -112,7 +129,7 @@ const drawer = new StudioDrawer(studioDrawerEl, {
 
 const audio = new StudioAudioEngine({
   onNoteTriggered: (track, note) => {
-    visualizer.spawnNoteBlock(track, note);
+    visualizer?.spawnNoteBlock(track, note);
   },
   onQuantizeState: ({ pending, mode, beatsUntilCommit }) => {
     if (pending) {
@@ -122,8 +139,8 @@ const audio = new StudioAudioEngine({
       quantizeBadge.classList.add('hidden');
     }
   },
-  onSectionAdvance: (nextSection) => {
-    sendWs({ type: 'section_advance', nextSection });
+  onSectionAdvance: (nextSection, arrangementIndex) => {
+    sendWs({ type: 'section_advance', nextSection, arrangementIndex });
   },
   onBarTick: (pos) => {
     drawer.highlightPlaybackPosition(pos);
@@ -186,7 +203,7 @@ function connectWs() {
     if (msg.type === 'state') {
       state = msg.data;
       audio.updateState(state);
-      visualizer.updateVisualState(state.visuals);
+      visualizer?.updateVisualState(state.visuals);
       syncVisualsPanel(state.visuals);
       renderSessionHeader();
       renderHistoryControls();
@@ -662,8 +679,7 @@ projectFileInput.addEventListener('change', async () => {
 });
 
 btnDrawer.addEventListener('click', () => {
-  const open = drawer.toggle();
-  btnDrawer.classList.toggle('active', open);
+  drawer.toggle();
 });
 
 // === 3D Visualizer Options Panel (Zoom, Speed, Colors, Shapes, Layers) ===
@@ -698,7 +714,7 @@ function buildVisualPaletteSwatches() {
 
 function applyVisualPatch(patch, { debounceMs = 0 } = {}) {
   // Apply immediately to the Three.js scene for 60fps feedback
-  visualizer.updateVisualState(patch);
+  visualizer?.updateVisualState(patch);
   if (state) {
     state.visuals = { ...(state.visuals || {}), ...patch };
     syncVisualsPanel(state.visuals);
@@ -762,14 +778,17 @@ function syncVisualsPanel(v) {
 }
 
 function toggleVisualsPanel(forceState = null) {
+  if (!visualizer) return;
   const shouldOpen = forceState !== null ? Boolean(forceState) : visualsPanel.classList.contains('hidden');
   visualsPanel.classList.toggle('hidden', !shouldOpen);
   btnVisuals.classList.toggle('active', shouldOpen);
+  btnVisuals.setAttribute('aria-expanded', String(shouldOpen));
   if (shouldOpen && state?.visuals) syncVisualsPanel(state.visuals);
 }
 
 function nudgeCameraZoom(delta) {
-  const cur = Number(visualizer.visualState?.cameraZoom ?? 1.0);
+  if (!visualizer) return;
+  const cur = Number(visualizer.visualState?.cameraZoom ?? state?.visuals?.cameraZoom ?? 1.0);
   const next = Number(Math.max(0.5, Math.min(2.5, cur + delta)).toFixed(2));
   applyVisualPatch({ cameraZoom: next }, { debounceMs: 140 });
 }
@@ -901,14 +920,16 @@ btnRedo.addEventListener('click', async () => {
 
 btnSaveTake.addEventListener('click', async () => {
   await ensureAudioUnlocked();
-  const nextNum = (state?.history?.takes?.length || 0) + 1;
+  const used = new Set((state?.history?.takes || []).map((take) => take.name.toLowerCase()));
+  let nextNum = 1;
+  while (used.has(`take ${nextNum}`)) nextNum++;
   const suggested = `Take ${nextNum}`;
   const name = window.prompt('Name this take (e.g. "Organ Version", "Take 1"):', suggested);
   if (name === null) return;
   sendWs({
     type: 'direct_tool',
     tool: 'session_save_take',
-    args: { name: name.trim() || suggested },
+    args: { name: name.trim() },
   });
 });
 
@@ -926,6 +947,7 @@ btnJson.addEventListener('click', () => {
 });
 
 function toggleProjectionMode() {
+  if (!visualizer) return;
   document.body.classList.toggle('projection-mode');
   const on = document.body.classList.contains('projection-mode');
   btnProject.classList.toggle('active', on);
@@ -1111,8 +1133,7 @@ window.addEventListener('keydown', async (e) => {
 // 60fps render loop + live clock
 function animate() {
   requestAnimationFrame(animate);
-  const metrics = audio.getAudioMetrics();
-  visualizer.render(metrics);
+  visualizer?.render(audio.getAudioMetrics());
   streamClock.textContent = `${((performance.now() - bootTime) / 1000).toFixed(2)}s`;
 }
 
