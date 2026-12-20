@@ -24,6 +24,69 @@ const STYLE_PALETTES = {
   lofi: 'purple_blue',
 };
 
+const VALID_PALETTES = new Set([
+  'magenta_cyan',
+  'disco_gold',
+  'purple_blue',
+  'neon_emerald',
+  'sunset_vapor',
+  'solar_flare',
+  'arctic_ice',
+  'mono_chrome',
+]);
+const VALID_RING_SHAPES = new Set(['torus', 'hexagon', 'triangle', 'square', 'octagon']);
+const VALID_NOTE_SHAPES = new Set(['box', 'sphere', 'octahedron', 'pyramid', 'torus']);
+const VALID_CORE_SHAPES = new Set(['sphere', 'icosahedron', 'torus_knot', 'octahedron']);
+
+export function sanitizeVisualsPatch(patch = {}) {
+  const out = {};
+  if (!patch || typeof patch !== 'object') return out;
+  if (typeof patch.palette === 'string' && VALID_PALETTES.has(patch.palette)) {
+    out.palette = patch.palette;
+  }
+  if (typeof patch.cameraZoom === 'number' && Number.isFinite(patch.cameraZoom)) {
+    out.cameraZoom = Number(Math.max(0.5, Math.min(2.5, patch.cameraZoom)).toFixed(2));
+  }
+  if (typeof patch.tunnelSpeed === 'number' && Number.isFinite(patch.tunnelSpeed)) {
+    out.tunnelSpeed = Number(Math.max(0, Math.min(3.0, patch.tunnelSpeed)).toFixed(2));
+  }
+  if (typeof patch.coreGlow === 'number' && Number.isFinite(patch.coreGlow)) {
+    out.coreGlow = Number(Math.max(0.1, Math.min(1.5, patch.coreGlow)).toFixed(2));
+  }
+  if (typeof patch.intensity === 'number' && Number.isFinite(patch.intensity)) {
+    out.intensity = Number(Math.max(0.1, Math.min(1.0, patch.intensity)).toFixed(2));
+  }
+  if (typeof patch.ringShape === 'string' && VALID_RING_SHAPES.has(patch.ringShape)) {
+    out.ringShape = patch.ringShape;
+  }
+  if (typeof patch.noteShape === 'string' && VALID_NOTE_SHAPES.has(patch.noteShape)) {
+    out.noteShape = patch.noteShape;
+  }
+  if (typeof patch.coreShape === 'string' && VALID_CORE_SHAPES.has(patch.coreShape)) {
+    out.coreShape = patch.coreShape;
+  }
+  for (const flag of [
+    'showGoldDiscs',
+    'showBlockClusters',
+    'showSlabs',
+    'showWaveform',
+    'showStarfield',
+    'wireframe',
+    'colorCycle',
+  ]) {
+    if (typeof patch[flag] === 'boolean') out[flag] = patch[flag];
+  }
+  for (const hexKey of ['customPrimaryColor', 'customSecondaryColor']) {
+    if (typeof patch[hexKey] === 'string') {
+      const trimmed = patch[hexKey].trim();
+      if (trimmed === '' || /^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+        out[hexKey] = trimmed;
+      }
+    }
+  }
+  return out;
+}
+
 const DEFAULT_FX = {
   filterCutoff: 3200,
   resonance: 2.2,
@@ -68,8 +131,19 @@ export class StudioSession extends EventEmitter {
         intensity: 0.72,
         showGoldDiscs: false,
         showBlockClusters: false,
+        showSlabs: true,
+        showWaveform: true,
+        showStarfield: true,
         tunnelSpeed: 1.0,
+        cameraZoom: 1.0,
         coreGlow: 0.65,
+        ringShape: 'torus',
+        noteShape: 'box',
+        coreShape: 'sphere',
+        wireframe: false,
+        colorCycle: false,
+        customPrimaryColor: '',
+        customSecondaryColor: '',
       },
       agyStatus: {
         model: 'gemini-helium-low',
@@ -740,8 +814,12 @@ export class StudioSession extends EventEmitter {
     } else if (clearTrack && this.state.tracks[clearTrack]) {
       delete this.state.tracks[clearTrack];
     }
+    let sanitizedVisuals = null;
     if (visuals && typeof visuals === 'object') {
-      this.state.visuals = { ...this.state.visuals, ...visuals };
+      sanitizedVisuals = sanitizeVisualsPatch(visuals);
+      if (Object.keys(sanitizedVisuals).length > 0) {
+        this.state.visuals = { ...this.state.visuals, ...sanitizedVisuals };
+      }
     }
     if (
       (bpm || key || bars || typeof swing === 'number' || typeof humanize === 'number' || typeof drumFill === 'boolean') &&
@@ -760,7 +838,7 @@ export class StudioSession extends EventEmitter {
       ...(typeof playing === 'boolean' ? { playing } : {}),
       ...(clearTrack ? { clearTrack } : {}),
       ...(clearAll ? { clearAll: true } : {}),
-      ...(visuals ? { visuals } : {}),
+      ...(sanitizedVisuals && Object.keys(sanitizedVisuals).length > 0 ? { visuals: sanitizedVisuals } : {}),
     };
     this.logStreamEvent({ event: 'tool.call', intent });
     this.emitState();

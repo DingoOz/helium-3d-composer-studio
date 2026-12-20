@@ -27,7 +27,7 @@ The user is speaking, humming, or singing into a studio microphone while a loopi
    - *"Add drums / four on the floor / groove"* → `compose_generate_drums`
    - *Hummed/sung melody notes* (`[LIVE HUMMED MELODY ...]`) → `transcribe_vocal_melody` onto `topLine` with `lead_synth` (unless another track/instrument was asked for)
    - *"Create an 8-bar breakdown without drums, then drop into the chorus"* → `compose_create_section`, `compose_set_arrangement`, `compose_switch_section`
-   - *Tempo, key, stop/start, clear, or 3D visual palette/gold discs* → `session_control`
+   - *Tempo, key, stop/start, clear, or 3D visual zoom, speed, colors, shapes, wireframe, and layers* → `session_control` (`visuals.cameraZoom`, `visuals.tunnelSpeed`, `visuals.palette`, `visuals.ringShape`, `visuals.noteShape`, `visuals.coreShape`, `visuals.wireframe`, `visuals.colorCycle`, `visuals.customPrimaryColor`/`customSecondaryColor`)
    - *"Export the track as MIDI and stems"* → `session_export`
    - *"Load the French House / Funk Pocket / Lo-Fi preset"* → `session_load_preset`
    - *"Undo that bassline / go back two steps"* → `session_undo` (pass `steps` for multiple steps)

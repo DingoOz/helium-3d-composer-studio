@@ -1,6 +1,6 @@
 // Main frontend controller for Helium · 3D Composer Studio
 import { StudioAudioEngine } from './audioEngine.js';
-import { StudioVisualizer } from './visualizer.js';
+import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
 import { StudioEars } from './ears.js';
 import { StudioDrawer } from './studioDrawer.js';
 import {
@@ -28,6 +28,32 @@ const exportSelect = document.getElementById('export-select');
 const projectFileInput = document.getElementById('project-file-input');
 const btnDrawer = document.getElementById('btn-drawer');
 const studioDrawerEl = document.getElementById('studio-drawer');
+const btnVisuals = document.getElementById('btn-visuals');
+const visualsPanel = document.getElementById('visuals-panel');
+const visCloseBtn = document.getElementById('vis-close-btn');
+const visResetBtn = document.getElementById('vis-reset-btn');
+const visZoomInput = document.getElementById('vis-zoom');
+const visZoomVal = document.getElementById('vis-zoom-val');
+const visZoomInBtn = document.getElementById('vis-zoom-in-btn');
+const visZoomOutBtn = document.getElementById('vis-zoom-out-btn');
+const visSpeedInput = document.getElementById('vis-speed');
+const visSpeedVal = document.getElementById('vis-speed-val');
+const visPaletteGrid = document.getElementById('vis-palette-grid');
+const visColorCycle = document.getElementById('vis-color-cycle');
+const visColorPrimary = document.getElementById('vis-color-primary');
+const visColorSecondary = document.getElementById('vis-color-secondary');
+const visColorClear = document.getElementById('vis-color-clear');
+const visWireframe = document.getElementById('vis-wireframe');
+const visRingShape = document.getElementById('vis-ring-shape');
+const visNoteShape = document.getElementById('vis-note-shape');
+const visCoreShape = document.getElementById('vis-core-shape');
+const visGlowInput = document.getElementById('vis-glow');
+const visGlowVal = document.getElementById('vis-glow-val');
+const visLayerSlabs = document.getElementById('vis-layer-slabs');
+const visLayerWave = document.getElementById('vis-layer-wave');
+const visLayerStars = document.getElementById('vis-layer-stars');
+const visLayerDiscs = document.getElementById('vis-layer-discs');
+const visLayerClusters = document.getElementById('vis-layer-clusters');
 const btnJson = document.getElementById('btn-json');
 const btnProject = document.getElementById('btn-project');
 const btnSetup = document.getElementById('btn-setup');
@@ -161,6 +187,7 @@ function connectWs() {
       state = msg.data;
       audio.updateState(state);
       visualizer.updateVisualState(state.visuals);
+      syncVisualsPanel(state.visuals);
       renderSessionHeader();
       renderHistoryControls();
       renderTracks();
@@ -639,6 +666,199 @@ btnDrawer.addEventListener('click', () => {
   btnDrawer.classList.toggle('active', open);
 });
 
+// === 3D Visualizer Options Panel (Zoom, Speed, Colors, Shapes, Layers) ===
+let visualsSyncTimer = null;
+let pendingVisualPatch = {};
+
+function hexToCss(num) {
+  return `#${Number(num || 0).toString(16).padStart(6, '0')}`;
+}
+
+function buildVisualPaletteSwatches() {
+  if (!visPaletteGrid) return;
+  visPaletteGrid.innerHTML = '';
+  for (const [id, pal] of Object.entries(VISUAL_PALETTES)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'vis-swatch';
+    btn.dataset.paletteId = id;
+    btn.style.setProperty('--swatch-a', hexToCss(pal.ringA));
+    btn.style.setProperty('--swatch-b', hexToCss(pal.highway));
+    btn.innerHTML = `<span class="swatch-dot"></span><span>${escapeHtml(pal.label)}</span>`;
+    btn.addEventListener('click', () => {
+      applyVisualPatch({
+        palette: id,
+        customPrimaryColor: '',
+        customSecondaryColor: '',
+      });
+    });
+    visPaletteGrid.appendChild(btn);
+  }
+}
+
+function applyVisualPatch(patch, { debounceMs = 0 } = {}) {
+  // Apply immediately to the Three.js scene for 60fps feedback
+  visualizer.updateVisualState(patch);
+  if (state) {
+    state.visuals = { ...(state.visuals || {}), ...patch };
+    syncVisualsPanel(state.visuals);
+  }
+
+  pendingVisualPatch = { ...pendingVisualPatch, ...patch };
+  if (visualsSyncTimer) clearTimeout(visualsSyncTimer);
+
+  const flush = () => {
+    const toSend = pendingVisualPatch;
+    pendingVisualPatch = {};
+    visualsSyncTimer = null;
+    if (Object.keys(toSend).length > 0) {
+      sendWs({ type: 'direct_tool', tool: 'session_control', args: { visuals: toSend } });
+    }
+  };
+
+  if (debounceMs > 0) {
+    visualsSyncTimer = setTimeout(flush, debounceMs);
+  } else {
+    flush();
+  }
+}
+
+function syncVisualsPanel(v) {
+  if (!v || !visualsPanel) return;
+  const zoom = Number(v.cameraZoom ?? 1.0);
+  const speed = Number(v.tunnelSpeed ?? 1.0);
+  const glow = Number(v.coreGlow ?? 0.65);
+
+  if (document.activeElement !== visZoomInput) visZoomInput.value = String(zoom);
+  visZoomVal.textContent = `${zoom.toFixed(2)}x`;
+  if (document.activeElement !== visSpeedInput) visSpeedInput.value = String(speed);
+  visSpeedVal.textContent = `${speed.toFixed(2)}x`;
+  if (document.activeElement !== visGlowInput) visGlowInput.value = String(glow);
+  visGlowVal.textContent = `${Math.round(glow * 100)}%`;
+
+  visColorCycle.checked = Boolean(v.colorCycle);
+  visWireframe.checked = Boolean(v.wireframe);
+  visRingShape.value = v.ringShape || 'torus';
+  visNoteShape.value = v.noteShape || 'box';
+  visCoreShape.value = v.coreShape || 'sphere';
+  visLayerSlabs.checked = v.showSlabs !== false;
+  visLayerWave.checked = v.showWaveform !== false;
+  visLayerStars.checked = v.showStarfield !== false;
+  visLayerDiscs.checked = Boolean(v.showGoldDiscs);
+  visLayerClusters.checked = Boolean(v.showBlockClusters);
+
+  const pal = VISUAL_PALETTES[v.palette] || VISUAL_PALETTES.magenta_cyan;
+  if (document.activeElement !== visColorPrimary) {
+    visColorPrimary.value = v.customPrimaryColor || hexToCss(pal.ringA);
+  }
+  if (document.activeElement !== visColorSecondary) {
+    visColorSecondary.value = v.customSecondaryColor || hexToCss(pal.highway);
+  }
+
+  visPaletteGrid?.querySelectorAll('.vis-swatch').forEach((btn) => {
+    const active = btn.dataset.paletteId === (v.palette || 'magenta_cyan') && !v.customPrimaryColor && !v.customSecondaryColor;
+    btn.classList.toggle('active', active);
+  });
+}
+
+function toggleVisualsPanel(forceState = null) {
+  const shouldOpen = forceState !== null ? Boolean(forceState) : visualsPanel.classList.contains('hidden');
+  visualsPanel.classList.toggle('hidden', !shouldOpen);
+  btnVisuals.classList.toggle('active', shouldOpen);
+  if (shouldOpen && state?.visuals) syncVisualsPanel(state.visuals);
+}
+
+function nudgeCameraZoom(delta) {
+  const cur = Number(visualizer.visualState?.cameraZoom ?? 1.0);
+  const next = Number(Math.max(0.5, Math.min(2.5, cur + delta)).toFixed(2));
+  applyVisualPatch({ cameraZoom: next }, { debounceMs: 140 });
+}
+
+btnVisuals.addEventListener('click', () => toggleVisualsPanel());
+visCloseBtn.addEventListener('click', () => toggleVisualsPanel(false));
+
+visZoomInput.addEventListener('input', () => {
+  applyVisualPatch({ cameraZoom: Number(visZoomInput.value) }, { debounceMs: 120 });
+});
+visZoomInBtn.addEventListener('click', () => nudgeCameraZoom(-0.25));
+visZoomOutBtn.addEventListener('click', () => nudgeCameraZoom(0.25));
+
+visSpeedInput.addEventListener('input', () => {
+  applyVisualPatch({ tunnelSpeed: Number(visSpeedInput.value) }, { debounceMs: 120 });
+});
+visualsPanel.querySelectorAll('[data-vis-speed]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    applyVisualPatch({ tunnelSpeed: Number(btn.getAttribute('data-vis-speed')) });
+  });
+});
+
+visColorCycle.addEventListener('change', () => applyVisualPatch({ colorCycle: visColorCycle.checked }));
+visColorPrimary.addEventListener('input', () => {
+  applyVisualPatch({ customPrimaryColor: visColorPrimary.value }, { debounceMs: 140 });
+});
+visColorSecondary.addEventListener('input', () => {
+  applyVisualPatch({ customSecondaryColor: visColorSecondary.value }, { debounceMs: 140 });
+});
+visColorClear.addEventListener('click', () => {
+  applyVisualPatch({ customPrimaryColor: '', customSecondaryColor: '' });
+});
+
+visWireframe.addEventListener('change', () => applyVisualPatch({ wireframe: visWireframe.checked }));
+visRingShape.addEventListener('change', () => applyVisualPatch({ ringShape: visRingShape.value }));
+visNoteShape.addEventListener('change', () => applyVisualPatch({ noteShape: visNoteShape.value }));
+visCoreShape.addEventListener('change', () => applyVisualPatch({ coreShape: visCoreShape.value }));
+
+visGlowInput.addEventListener('input', () => {
+  applyVisualPatch({ coreGlow: Number(visGlowInput.value) }, { debounceMs: 120 });
+});
+visLayerSlabs.addEventListener('change', () => applyVisualPatch({ showSlabs: visLayerSlabs.checked }));
+visLayerWave.addEventListener('change', () => applyVisualPatch({ showWaveform: visLayerWave.checked }));
+visLayerStars.addEventListener('change', () => applyVisualPatch({ showStarfield: visLayerStars.checked }));
+visLayerDiscs.addEventListener('change', () => applyVisualPatch({ showGoldDiscs: visLayerDiscs.checked }));
+visLayerClusters.addEventListener('change', () => applyVisualPatch({ showBlockClusters: visLayerClusters.checked }));
+
+visResetBtn.addEventListener('click', () => {
+  applyVisualPatch({
+    palette: 'magenta_cyan',
+    cameraZoom: 1.0,
+    tunnelSpeed: 1.0,
+    coreGlow: 0.65,
+    ringShape: 'torus',
+    noteShape: 'box',
+    coreShape: 'sphere',
+    wireframe: false,
+    colorCycle: false,
+    customPrimaryColor: '',
+    customSecondaryColor: '',
+    showSlabs: true,
+    showWaveform: true,
+    showStarfield: true,
+    showGoldDiscs: false,
+    showBlockClusters: false,
+  });
+});
+
+// Mouse wheel directly on the 3D canvas zooms smoothly out/in
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (
+      e.target.closest('.json-stream-panel') ||
+      e.target.closest('.tracks-rail') ||
+      e.target.closest('.studio-drawer') ||
+      e.target.closest('.visuals-panel') ||
+      e.target.closest('.setup-card')
+    ) {
+      return;
+    }
+    const delta = e.deltaY > 0 ? 0.12 : -0.12;
+    nudgeCameraZoom(delta);
+  },
+  { passive: true },
+);
+
+buildVisualPaletteSwatches();
+
 promptForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   await ensureAudioUnlocked();
@@ -879,6 +1099,12 @@ window.addEventListener('keydown', async (e) => {
     btnVocal.click();
   } else if (e.key.toLowerCase() === 'd') {
     btnDrawer.click();
+  } else if (e.key.toLowerCase() === 'g') {
+    toggleVisualsPanel();
+  } else if (e.key === '-' || e.key === '_') {
+    nudgeCameraZoom(0.2); // Zoom out
+  } else if (e.key === '=' || e.key === '+') {
+    nudgeCameraZoom(-0.2); // Zoom in
   }
 });
 

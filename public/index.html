@@ -49,6 +49,7 @@
           </select>
           <input id="project-file-input" type="file" accept=".json,.helium.json" class="hidden" />
           <button id="btn-drawer" class="pill-btn" title="Toggle Studio Mixer & Piano Roll Drawer (D)">🎛 Studio</button>
+          <button id="btn-visuals" class="pill-btn" title="Customize 3D Visualizer: zoom, speed, colors, shapes (G)">🎨 Visuals</button>
           <select id="model-select" class="pill-select" title="Gemini Helium Thinking Level (unmodified agy)">
             <option value="gemini-helium-low">gemini-helium-low (Fastest)</option>
             <option value="gemini-helium-medium">gemini-helium-medium</option>
@@ -77,6 +78,124 @@
         </section>
 
         <aside id="tracks-rail" class="tracks-rail"></aside>
+
+        <!-- Floating 3D Visualizer Options Panel (hidden by default & hidden in Projection Mode) -->
+        <aside id="visuals-panel" class="visuals-panel hidden" aria-label="3D Visualizer Options">
+          <div class="vis-header">
+            <span>🎨 3D VISUALIZER OPTIONS</span>
+            <div class="vis-header-actions">
+              <button type="button" id="vis-reset-btn" class="sec-pill" title="Reset visuals to defaults">Reset</button>
+              <button type="button" id="vis-close-btn" class="mute-btn" title="Close (G)">✕</button>
+            </div>
+          </div>
+
+          <div class="vis-section">
+            <div class="vis-row-label">
+              <span>Camera Zoom (scroll wheel or - / =)</span>
+              <span id="vis-zoom-val" class="vis-val">1.00x</span>
+            </div>
+            <div class="vis-slider-row">
+              <button type="button" id="vis-zoom-in-btn" class="sec-pill" title="Zoom in">In</button>
+              <input id="vis-zoom" type="range" min="0.5" max="2.5" step="0.05" value="1.0" />
+              <button type="button" id="vis-zoom-out-btn" class="sec-pill" title="Zoom out">Out</button>
+            </div>
+          </div>
+
+          <div class="vis-section">
+            <div class="vis-row-label">
+              <span>Tunnel Speed</span>
+              <span id="vis-speed-val" class="vis-val">1.00x</span>
+            </div>
+            <div class="vis-slider-row">
+              <input id="vis-speed" type="range" min="0" max="3.0" step="0.05" value="1.0" />
+            </div>
+            <div class="vis-chips">
+              <button type="button" class="sec-pill" data-vis-speed="0">Freeze</button>
+              <button type="button" class="sec-pill" data-vis-speed="0.5">0.5x</button>
+              <button type="button" class="sec-pill" data-vis-speed="1">1.0x</button>
+              <button type="button" class="sec-pill" data-vis-speed="2">2.0x</button>
+              <button type="button" class="sec-pill" data-vis-speed="3">Warp</button>
+            </div>
+          </div>
+
+          <div class="vis-section">
+            <div class="vis-row-label">
+              <span>Color Palette</span>
+              <label class="vis-inline-check">
+                <input id="vis-color-cycle" type="checkbox" />
+                <span>Auto Cycle</span>
+              </label>
+            </div>
+            <div id="vis-palette-grid" class="vis-palette-grid"></div>
+            <div class="vis-custom-colors">
+              <label class="vis-color-pick">
+                <span>Primary</span>
+                <input id="vis-color-primary" type="color" value="#ff2bd6" />
+              </label>
+              <label class="vis-color-pick">
+                <span>Secondary</span>
+                <input id="vis-color-secondary" type="color" value="#00f0ff" />
+              </label>
+              <button type="button" id="vis-color-clear" class="sec-pill">Use Palette</button>
+            </div>
+          </div>
+
+          <div class="vis-section">
+            <div class="vis-row-label">
+              <span>3D Shapes</span>
+              <label class="vis-inline-check">
+                <input id="vis-wireframe" type="checkbox" />
+                <span>Wireframe</span>
+              </label>
+            </div>
+            <div class="vis-shape-grid">
+              <label class="vis-select-row">
+                <span>Tunnel</span>
+                <select id="vis-ring-shape" class="pill-select">
+                  <option value="torus">Rings (Torus)</option>
+                  <option value="hexagon">Hexagon</option>
+                  <option value="triangle">Triangle</option>
+                  <option value="square">Square</option>
+                  <option value="octagon">Octagon</option>
+                </select>
+              </label>
+              <label class="vis-select-row">
+                <span>Notes</span>
+                <select id="vis-note-shape" class="pill-select">
+                  <option value="box">Blocks</option>
+                  <option value="sphere">Orbs (Sphere)</option>
+                  <option value="octahedron">Diamonds</option>
+                  <option value="pyramid">Pyramids</option>
+                  <option value="torus">Mini Rings</option>
+                </select>
+              </label>
+              <label class="vis-select-row">
+                <span>Core</span>
+                <select id="vis-core-shape" class="pill-select">
+                  <option value="sphere">Sun Sphere</option>
+                  <option value="icosahedron">Crystal</option>
+                  <option value="torus_knot">Torus Knot</option>
+                  <option value="octahedron">Diamond</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="vis-section">
+            <div class="vis-row-label">
+              <span>Core Glow</span>
+              <span id="vis-glow-val" class="vis-val">65%</span>
+            </div>
+            <input id="vis-glow" type="range" min="0.1" max="1.5" step="0.05" value="0.65" />
+            <div class="vis-layer-toggles">
+              <label class="vis-inline-check"><input id="vis-layer-slabs" type="checkbox" checked /><span>Slabs</span></label>
+              <label class="vis-inline-check"><input id="vis-layer-wave" type="checkbox" checked /><span>Wave</span></label>
+              <label class="vis-inline-check"><input id="vis-layer-stars" type="checkbox" checked /><span>Stars</span></label>
+              <label class="vis-inline-check"><input id="vis-layer-discs" type="checkbox" /><span>Gold Discs</span></label>
+              <label class="vis-inline-check"><input id="vis-layer-clusters" type="checkbox" /><span>Clusters</span></label>
+            </div>
+          </div>
+        </aside>
       </main>
 
       <!-- Bottom Prompt Dock + Minimal Projection Pill -->
