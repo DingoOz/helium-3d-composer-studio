@@ -66,6 +66,28 @@ const midiSelect = document.getElementById('midi-select');
 const promptForm = document.getElementById('prompt-form');
 const promptInput = document.getElementById('prompt-input');
 const interimCaption = document.getElementById('interim-caption');
+const voiceBar = document.getElementById('voice-bar');
+const voiceActivity = document.getElementById('voice-activity');
+const voiceHeard = document.getElementById('voice-heard');
+
+function displayVoiceStatus(speaking, pending) {
+  const active = ears.speechActive;
+  const stateLabel = active ? (speaking ? 'Hearing you' : 'Listening') : 'Mic off';
+  const next = stateLabel + (pending ? ` · ${pending} pending` : '');
+  if (voiceActivity.textContent !== next) voiceActivity.textContent = next;
+  voiceBar.classList.toggle('hearing', Boolean(speaking && active));
+  const hidden = !active && !pending && !voiceHeard.textContent;
+  if (voiceBar.hidden !== hidden) voiceBar.hidden = hidden;
+}
+
+function displayTranscript(text) {
+  if (!text) return;
+  const noise = /^(?:\([^()]+\)\s*)+$/.test(text);
+  voiceHeard.textContent = noise ? 'No words detected. Try speaking closer.' : `Heard “${text}”`;
+  voiceHeard.title = voiceHeard.textContent;
+  voiceBar.hidden = false;
+}
+
 const statusPill = document.getElementById('status-pill');
 const statusDot = document.getElementById('status-dot');
 const statusText = document.getElementById('status-text');
@@ -213,6 +235,9 @@ function connectWs() {
       updateStatusPill();
     } else if (msg.type === 'stream') {
       appendStreamCard(msg.data);
+      if (ears.upload && msg.data?.inst?.startsWith('local_stt:')) {
+        displayTranscript(msg.data.transcript);
+      }
     } else if (msg.type === 'stream_update') {
       updateStreamCard(msg.data);
     } else if (msg.type === 'agy_status') {
@@ -232,6 +257,7 @@ function connectWs() {
   };
 
   ws.onclose = () => {
+    ears.stopSpeech(false);
     statusDot.className = 'status-dot';
     statusText.textContent = 'Reconnecting to studio server…';
     setTimeout(connectWs, 1500);
@@ -377,7 +403,7 @@ function renderTracks() {
     empty.className = 'track-card';
     empty.innerHTML = `
       <div class="track-name">No tracks yet</div>
-      <div class="track-meta">Click a phrase chip, speak into the mic, or type to start jamming with Gemini Helium.</div>
+      <div class="track-meta">Press Space once to listen. Say “Add a disco beat” and pause between commands.</div>
     `;
     tracksRail.appendChild(empty);
     return;
@@ -470,36 +496,37 @@ function updateStatusPill() {
 // Dual-Path Ears (Talk Audio -> Gemini Helium Native Audio + Hum-to-MIDI)
 const ears = new StudioEars({
   getBpm: () => state?.bpm || 122,
-  onVoiceAudio: async (blob, durationMs) => {
-    ensureAudioUnlocked();
-    try {
-      const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': blob.type || 'audio/webm' },
-        body: blob,
-      });
-      const data = await resp.json();
-      if (!data.ok) {
-        interimCaption.textContent = `Voice error: ${data.error || 'failed'}`;
-      } else {
-        interimCaption.textContent = data.response ? `Helium: ${data.response}` : '';
-        setTimeout(() => {
-          if (interimCaption.textContent.startsWith('Helium:')) interimCaption.textContent = '';
-        }, 4500);
-      }
-    } catch (err) {
-      interimCaption.textContent = `Voice upload error: ${err.message}`;
-    }
+  onVoiceAudio: async (blob, durationMs, signal) => {
+    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type },
+      body: blob,
+      signal,
+    });
+    const data = await resp.json();
+    if (signal.aborted) return;
+    if (!resp.ok || !data.ok) throw new Error(data.error || 'Upload failed');
+    const words = data.transcript || data.response?.match(/Transcript:\s*"([^"]+)"/i)?.[1];
+    displayTranscript(words);
+    const reply = data.response ? `Helium: ${data.response}` : '';
+    interimCaption.textContent = reply;
+    setTimeout(() => {
+      if (interimCaption.textContent === reply) interimCaption.textContent = '';
+    }, 8000);
   },
+  onLevel: displayVoiceStatus,
   onInterim: (text) => {
     interimCaption.textContent = text || '';
   },
   onSpeechStatus: (active, label) => {
+    btnHum.disabled = btnVocal.disabled = Boolean(ears.listener);
     btnMic.classList.toggle('live', active);
-    btnMic.textContent = active ? '⏹ Send Voice' : '🎙 Talk';
-    if (!active && label && label !== 'Mic off') {
-      interimCaption.textContent = label;
-    }
+    btnMic.textContent = active ? 'Stop · Space' : ears.listener ? 'Cancel · Space' : 'Listen · Space';
+    btnMic.setAttribute('aria-pressed', String(active));
+    btnMic.title = active ? 'Stop listening (Space). Escape discards unfinished speech.' : 'Start continuous voice commands (Space or M)';
+    if (!active && label !== 'Mic off') interimCaption.textContent = label;
+    if (active || label === 'Mic off') interimCaption.textContent = '';
+    displayVoiceStatus(false, ears.commands.length);
     updateStatusPill();
   },
   onHumNote: (noteObj) => {
@@ -544,9 +571,22 @@ const ears = new StudioEars({
 });
 
 btnMic.addEventListener('click', async () => {
-  await ensureAudioUnlocked();
-  ears.toggleSpeech();
+  if (ears.listener) {
+    ears.stopSpeech(true);
+    return;
+  }
+  if (ws?.readyState !== WebSocket.OPEN) {
+    interimCaption.textContent = 'Wait for the studio to reconnect before listening.';
+    return;
+  }
+  if (ears.humActive || ears.vocalActive) return;
+  // Begin in the original keyboard or pointer gesture. The mic stays live
+  // until stopped, independent of the playback transport and response time.
+  ensureAudioUnlocked().catch((err) => { interimCaption.textContent = err.message; });
+  await ears.startSpeech();
 });
+
+window.addEventListener('pagehide', () => ears.stopSpeech(false));
 
 btnHum.addEventListener('click', async () => {
   await ensureAudioUnlocked();
@@ -981,7 +1021,7 @@ function renderSetupStatus(info) {
   chkFfmpegDot.className = `chk-dot ${info.ffmpegFound ? 'ok' : 'warn'}`;
   chkFfmpegDetail.textContent = info.ffmpegFound
     ? `Installed: ${info.ffmpegPath}`
-    : 'Not found — 🎵 Hum and text prompts still work; install ffmpeg for 🎙 Talk mic';
+    : 'Optional for compressed uploads. Listen sends WAV audio directly.';
 
   chkSttDot.className = `chk-dot ${info.sttFound ? 'ok' : 'warn'}`;
   chkSttDetail.textContent = info.sttFound
@@ -1079,9 +1119,13 @@ setupForm.addEventListener('submit', async (e) => {
 
 // Keyboard shortcuts (ignored while typing inside input or setup modal)
 window.addEventListener('keydown', async (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'Escape' && (ears.listener || ears.commands.length)) {
+    ears.stopSpeech(false);
+    return;
+  }
   if (
-    document.activeElement === promptInput ||
-    document.activeElement === setupAgyBinInput ||
+    e.target?.closest?.('input, textarea, select, [contenteditable="true"]') ||
     !setupModal.classList.contains('hidden')
   ) {
     if (e.key === 'Escape' && !setupModal.classList.contains('hidden')) {
@@ -1106,15 +1150,17 @@ window.addEventListener('keydown', async (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) {
     return;
   }
-  if (e.code === 'Space') {
+  if (e.code === 'Space' || e.key === ' ') {
     e.preventDefault();
-    btnPlay.click();
+    if (e.repeat) return;
+    if (e.shiftKey) btnPlay.click();
+    else btnMic.click();
   } else if (e.key.toLowerCase() === 'f') {
     toggleProjectionMode();
   } else if (e.key.toLowerCase() === 'j') {
     btnJson.click();
   } else if (e.key.toLowerCase() === 'm') {
-    btnMic.click();
+    if (!e.repeat) btnMic.click();
   } else if (e.key.toLowerCase() === 'h') {
     btnHum.click();
   } else if (e.key.toLowerCase() === 'v') {
