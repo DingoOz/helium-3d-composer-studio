@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { StudioSession } from '../server/session.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { computeFrameStats } from '../public/ears.js';
+import { computeFrameStats, detectPitchHz } from '../public/ears.js';
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
   it('#1: detects local STT availability and falls back gracefully when unavailable', async () => {
@@ -65,6 +65,23 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(streamEvents.length, 1);
     assert.equal(streamEvents[0].event, 'voice.prompt');
     assert.equal(streamEvents[0].intent.action, 'chatter.ignored');
+  });
+
+  it('tracks the hummed pitch instead of later multiples of the fundamental period', () => {
+    for (const rate of [44100, 48000]) {
+      for (const hz of [110, 220, 261.63, 392, 440, 523.25, 880]) {
+        for (const phase of [0, 1.2]) {
+          const frame = Float32Array.from({ length: 2048 }, (_, i) => {
+            const t = (2 * Math.PI * hz * i) / rate + phase;
+            return 0.2 * Math.sin(t) + 0.07 * Math.sin(2 * t);
+          });
+          const pitch = detectPitchHz(frame, rate);
+          assert.ok(Math.abs(pitch - hz) < 1, `${hz} Hz at ${rate} Hz detected as ${pitch}`);
+        }
+      }
+    }
+    assert.equal(detectPitchHz(new Float32Array(2048), 48000), null);
+    assert.equal(detectPitchHz(new Float32Array(2048).fill(0.2), 48000), null);
   });
 
   it('#2: client-side speech-energy & ZCR gate rejects silence and sharp clicks, accepts speech', () => {
