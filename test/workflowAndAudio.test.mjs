@@ -58,6 +58,18 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(emitted.loops, 2);
   });
 
+  it('#11: offline rendering never steals earlier notes while scheduling a long stem', () => {
+    const renderer = new StudioAudioEngine();
+    renderer.ctx = { currentTime: 0, startRendering() {} };
+    const stops = [];
+    const out = { gain: { cancelScheduledValues() {}, setTargetAtTime() {} } };
+    for (let i = 0; i < 64; i++) {
+      renderer._registerVoice('lead', i + 0.5, out, [(time) => stops.push(time)]);
+    }
+    assert.deepEqual(stops, []);
+    assert.equal(renderer.activeVoices.length, 0);
+  });
+
   it('#11: encodes valid 16-bit stereo RIFF/WAVE and valid uncompressed PKZIP stem archives', () => {
     const fakeBuf = {
       numberOfChannels: 2,
