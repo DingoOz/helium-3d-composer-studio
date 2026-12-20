@@ -1,0 +1,47 @@
+# Helium · 3D Composer Studio
+
+> [!WARNING]
+> **Early Alpha Release** — This project is an experimental early alpha prototype. Expect rough edges, breaking changes, and evolving audio/visualizer features.
+
+A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Google's Gemini Helium disco demo](https://x.com/Google/status/2134039753381285922), powered by **unmodified `agy` CLI (`gemini-helium`)** over an official local **MCP server** (TOS-compliant with your existing `agy` login).
+
+## Architecture (TOS-Compliant)
+
+- **Unmodified `agy` CLI (`server/agyBridge.mjs`)**: Spawns `agy --model gemini-helium-low --input-format stream-json --output-format stream-json`. Never reads, extracts, or proxies OAuth tokens — `agy` owns authentication, conversation history, and tool execution.
+- **Workspace Plugin & Streamable HTTP MCP Server (`.agents/plugins/helium-daw/` + `server/mcp.mjs`)**: Automatically registers the `helium-daw` MCP server (`http://127.0.0.1:4321/mcp`) and live-jam rules (`rules/AGENTS.md`) inside `agy`.
+- **Live DAW Session Engine (`server/session.mjs` & `server/musicTheory.mjs`)**: Maintains shared key, BPM, bar window, chord progression, tracks, synth patches, and `JSON_STREAM` event history without restarting the loop on edits.
+- **Browser Studio Frontend (`public/`)**:
+  - **Web Audio Synth Engine + Web MIDI Out (`audioEngine.js`)**: Procedural disco piano, drawbar organ, warm pad, octave disco bass, synth/acid bass, sparkling FM arpeggiator, expressive lead synth, and synthesized 4-on-the-floor drums, plus optional live Web MIDI routing to external DAWs (Ableton, Reaper, FL Studio, etc.).
+  - **Three.js 3D Visualizer (`visualizer.js`)**: Neon concentric ring tunnel, rhythm-game cyan MIDI highway lane, floating slabs, waveform dashes, gold discs, block clusters, and pulsing central core.
+  - **Dual-Path Ears (`ears.js`)**:
+    - **Talk (`🎙 Talk` / `M`)**: Universal browser `getUserMedia` + `MediaRecorder` voice capture with live mic meter and automatic silence-to-send; converted locally via `ffmpeg` and heard natively by Gemini Helium in `agy` (works across Chrome, Chromium, Firefox, Brave, and Edge).
+    - **Hum / Sing (`🎵 Hum` / `H`)**: Live autocorrelation pitch-to-MIDI capture streaming `note` / `hz` / `beat` rows into `JSON_STREAM` and transcribing onto `topLine`.
+
+## Prerequisites
+
+- **Node.js 20+**
+- **Google Antigravity CLI (`agy`)** signed in via `agy login`
+- **`ffmpeg`** installed on your `PATH` (used to convert browser mic recordings to 16kHz `.wav` for native Helium listening)
+
+## Quick Start
+
+1. Make sure you are logged into Antigravity CLI (`agy login`).
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Start the studio server:
+   ```bash
+   npm start
+   ```
+4. Open **http://127.0.0.1:4321** in your browser, click once to enable Web Audio, and start talking (`M`), humming (`H`), typing, or clicking the quick jam chips.
+
+## Controls & Keyboard Shortcuts
+
+- `Space` — Play / Pause live loop
+- `M` — Toggle **Talk Mic** (record voice clip → `ffmpeg` → `agy` listens natively → DAW MCP tools; casual chatter like *"That's sick."* is logged without mutating tracks)
+- `H` — Toggle **Hum / Sing** pitch capture (streams live `note` / `hz` / `beat` rows into `JSON_STREAM`, then transcribes onto `topLine` via `lead_synth`)
+- `J` — Toggle `JSON_STREAM` overlay
+- `F` (or click the bottom-center pill) — Toggle full-screen **Projection Mode**
+- **Model Selector** (top bar) — Switch between `gemini-helium-low` (fastest), `gemini-helium-medium`, `gemini-helium-high`, and `gemini-helium-xhigh`
+- **MIDI Out Selector** (top bar) — Optionally send live MIDI channels 1–10 to an external DAW or virtual MIDI bus

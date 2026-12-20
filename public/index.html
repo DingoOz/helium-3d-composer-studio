@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Helium · 3D Composer Studio</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <canvas id="scene-canvas"></canvas>
+
+    <button id="audio-unlock-btn" class="audio-banner">
+      Click anywhere to enable live studio audio
+    </button>
+
+    <div class="studio-ui">
+      <!-- Top Control Bar -->
+      <header class="top-bar">
+        <div class="brand-chip">
+          <span class="brand-dot"></span>
+          <span class="brand-title">Helium · 3D Composer Studio</span>
+          <span id="session-badge" class="brand-sub">D minor · 122 BPM · disco</span>
+        </div>
+
+        <div class="controls-bar">
+          <button id="btn-play" class="pill-btn active" title="Space">▶ Playing</button>
+          <select id="model-select" class="pill-select" title="Gemini Helium Thinking Level (unmodified agy)">
+            <option value="gemini-helium-low">gemini-helium-low (Fastest)</option>
+            <option value="gemini-helium-medium">gemini-helium-medium</option>
+            <option value="gemini-helium-high">gemini-helium-high</option>
+            <option value="gemini-helium-xhigh">gemini-helium-xhigh</option>
+          </select>
+          <select id="midi-select" class="pill-select" title="Optional Web MIDI output to external DAW">
+            <option value="">MIDI Out: Built-in Web Audio</option>
+          </select>
+          <button id="btn-json" class="pill-btn active" title="Toggle JSON_STREAM (J)">JSON_STREAM</button>
+          <button id="btn-project" class="pill-btn" title="Full-screen Projection Mode (F)">Project (F)</button>
+          <button id="btn-clear" class="pill-btn danger">Clear</button>
+        </div>
+      </header>
+
+      <!-- Middle Overlay: JSON_STREAM left, Active Tracks right -->
+      <main class="middle-grid">
+        <section id="json-panel" class="json-stream-panel">
+          <div class="json-header">
+            <span>JSON_STREAM</span>
+            <span id="stream-clock">0.00s</span>
+          </div>
+          <div id="session-meta" class="session-meta-block"></div>
+          <div id="json-log" class="json-log"></div>
+        </section>
+
+        <aside id="tracks-rail" class="tracks-rail"></aside>
+      </main>
+
+      <!-- Bottom Prompt Dock + Minimal Projection Pill -->
+      <footer class="bottom-zone">
+        <div id="interim-caption" class="interim-caption"></div>
+
+        <div class="prompt-dock">
+          <div class="quick-chips">
+            <button class="chip" data-prompt="We want some chords.">We want some chords</button>
+            <button class="chip" data-prompt="We want them to be kind of disco-y.">Kind of disco-y</button>
+            <button class="chip" data-prompt="D minor 7, 2 bars, into F major 7, into G.">Dm7 (2 bars) → Fmaj7 → G</button>
+            <button class="chip" data-prompt="Can you change the chords to more like an organ sound?">Organ sound</button>
+            <button class="chip" data-prompt="Let's bring in a bass line.">Bring in a bass line</button>
+            <button class="chip" data-prompt="Add an arpeggiator type thing, sparkling on top of everything.">Sparkling arp</button>
+            <button class="chip" data-prompt="That's sick.">“That's sick.” (chatter test)</button>
+          </div>
+
+          <form id="prompt-form" class="input-bar">
+            <button type="button" id="btn-mic" class="mic-btn" title="Toggle continuous Talk Mic (M)">
+              🎙 Talk
+            </button>
+            <button type="button" id="btn-hum" class="mic-btn" title="Toggle Hum/Sing Pitch Capture (H)">
+              🎵 Hum
+            </button>
+            <input
+              id="prompt-input"
+              type="text"
+              autocomplete="off"
+              placeholder='Speak, hum, or type… e.g. "Let’s bring in a disco bass line"'
+            />
+            <button type="submit" class="send-btn">Send to Helium</button>
+          </form>
+        </div>
+
+        <div id="status-pill" class="status-pill" title="Click to toggle Projection Mode (F)">
+          <span id="status-dot" class="status-dot"></span>
+          <span id="status-text">Connecting to agy (gemini-helium-low)…</span>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

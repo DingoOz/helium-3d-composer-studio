@@ -1,0 +1,278 @@
+// Unmodified Antigravity CLI (`agy`) persistent stream-json bridge
+// Uses the officially supported `agy --input-format stream-json --output-format stream-json`
+// interface with your existing `agy login` session (never touches OAuth tokens).
+
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+
+const ALLOWED_MODELS = new Set([
+  'gemini-helium-low',
+  'gemini-helium-medium',
+  'gemini-helium-high',
+  'gemini-helium-xhigh',
+]);
+
+export class AgyBridge {
+  constructor(session, { cwd, model = 'gemini-helium-low' } = {}) {
+    this.session = session;
+    this.cwd = cwd;
+    this.model = ALLOWED_MODELS.has(model) ? model : 'gemini-helium-low';
+    this.proc = null;
+    this.queue = [];
+    this.inFlight = null;
+    this.stopping = false;
+    this.readyPromise = null;
+    this.resolveReady = null;
+  }
+
+  start() {
+    if (this.proc) return;
+    this.stopping = false;
+    this.readyPromise = new Promise((resolve) => {
+      this.resolveReady = resolve;
+    });
+
+    this.session.setAgyStatus({
+      model: this.model,
+      connected: false,
+      thinking: false,
+      lastError: null,
+    });
+
+    const args = [
+      '--model',
+      this.model,
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--disable-slash-commands',
+    ];
+
+    const proc = spawn('agy', args, {
+      cwd: this.cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: process.env,
+    });
+    this.proc = proc;
+
+    const rl = createInterface({ input: proc.stdout });
+    rl.on('line', (line) => this._handleStdoutLine(line));
+
+    let stderrBuf = '';
+    proc.stderr.on('data', (chunk) => {
+      const text = chunk.toString();
+      stderrBuf += text;
+      if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000);
+    });
+
+    proc.on('error', (err) => {
+      this.session.setAgyStatus({
+        connected: false,
+        thinking: false,
+        lastError: `Failed to spawn agy: ${err.message}`,
+      });
+      this.proc = null;
+      if (this.resolveReady) this.resolveReady();
+    });
+
+    proc.on('exit', (code, signal) => {
+      const wasStopping = this.stopping;
+      this.proc = null;
+      if (this.inFlight) {
+        this.inFlight.reject(new Error(`agy exited (${code ?? signal})`));
+        this.inFlight = null;
+      }
+      this.session.setAgyStatus({
+        connected: false,
+        thinking: false,
+        lastError: wasStopping ? null : `agy exited (code ${code ?? signal}). ${stderrBuf.trim().slice(-240)}`,
+      });
+      if (this.resolveReady) this.resolveReady();
+    });
+  }
+
+  stop() {
+    this.stopping = true;
+    if (this.proc) {
+      try {
+        this.proc.stdin.end();
+      } catch {}
+      try {
+        this.proc.kill('SIGTERM');
+      } catch {}
+      this.proc = null;
+    }
+    this.inFlight = null;
+    this.queue = [];
+    this.session.setAgyStatus({ connected: false, thinking: false });
+  }
+
+  setModel(newModel) {
+    if (!ALLOWED_MODELS.has(newModel)) {
+      throw new Error(`Unsupported Helium model: ${newModel}`);
+    }
+    if (newModel === this.model && this.proc) return;
+    this.model = newModel;
+    this.stop();
+    this.start();
+  }
+
+  _handleStdoutLine(rawLine) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+
+    let msg;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+
+    if (msg.event === 'init') {
+      this.session.setAgyStatus({
+        connected: true,
+        conversationId: msg.conversation_id || null,
+        model: msg.init?.model || this.model,
+        lastError: null,
+      });
+      if (this.resolveReady) {
+        this.resolveReady();
+        this.resolveReady = null;
+      }
+      return;
+    }
+
+    if (msg.event === 'step_update') {
+      const su = msg.step_update || {};
+      if (su.step_type === 'agent_response' && su.text_delta && this.inFlight) {
+        this.inFlight.responseText += su.text_delta;
+      }
+      return;
+    }
+
+    if (msg.event === 'result') {
+      const res = msg.result || {};
+      const active = this.inFlight;
+      this.inFlight = null;
+      this.session.setAgyStatus({
+        thinking: false,
+        lastError: res.status === 'ERROR' ? res.error || 'Turn error' : null,
+      });
+      if (active) {
+        const finalText = (res.response || active.responseText || '').trim();
+        if (active.streamEntryId && finalText) {
+          const m = finalText.match(/Transcript:\s*"([^"]+)"/i);
+          if (m && m[1]) {
+            this.session.updateStreamTranscript(active.streamEntryId, m[1]);
+          }
+        }
+        if (res.status === 'ERROR') {
+          active.reject(new Error(res.error || 'agy returned an error'));
+        } else {
+          active.resolve({
+            response: finalText,
+            durationSeconds: res.duration_seconds || 0,
+            usage: res.usage || null,
+          });
+        }
+      }
+      this._drainQueue();
+    }
+  }
+
+  sendVoiceAudio(wavAbsPath, { durationMs = 0 } = {}) {
+    if (!this.proc) {
+      this.start();
+    }
+
+    const streamEntry = this.session.logStreamEvent({
+      event: 'voice.prompt',
+      inst: 'voice_engine',
+      transcript: `🎙 Listening to studio mic (${(durationMs / 1000).toFixed(1)}s)…`,
+    });
+
+    const content = [
+      `[STUDIO MIC AUDIO at ${streamEntry.t}]`,
+      `The user just recorded a voice clip at the absolute path: ${wavAbsPath}`,
+      `STEP 1 (REQUIRED): Call view_file (or read_file) on "${wavAbsPath}" to actually listen to the audio.`,
+      `NEVER guess or invent words that are not in the audio. If the clip contains only silence, background music, or a non-speech tone, do NOT call any helium-daw tool and reply: Transcript: "(no speech detected)" | chatter`,
+      `STEP 2: If the user actually spoke a musical request (chords, style, progression, bassline, organ/patch, arpeggiator, drums, tempo, key, mute, clear, visuals), immediately call the matching helium-daw MCP tool(s). If they spoke casual chatter ("Nice.", "That's sick."), do NOT call any tool.`,
+      `Current session: key=${this.session.state.session}, bpm=${this.session.state.bpm}, style=${this.session.state.style}, tracks=[${Object.keys(this.session.state.tracks).join(', ') || 'none'}].`,
+      `Reply concisely starting with: Transcript: "<exact words heard>"`,
+    ].join('\n');
+
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        content,
+        streamEntryId: streamEntry.id,
+        resolve,
+        reject,
+      });
+      this._drainQueue();
+    });
+  }
+
+  sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null } = {}) {
+    if (!this.proc) {
+      this.start();
+    }
+
+    const streamEntry = this.session.logStreamEvent({
+      event: humNotes ? 'voice.hum' : 'voice.prompt',
+      inst: source,
+      transcript,
+      ...(humNotes ? { notes: humNotes } : {}),
+    });
+
+    const content = humNotes
+      ? [
+          `[LIVE HUMMED MELODY at ${streamEntry.t}]`,
+          transcript ? `User note: "${transcript}"` : 'The user hummed a melody into the studio mic.',
+          `Captured quantized pitch list: ${JSON.stringify(humNotes)}`,
+          `Call transcribe_vocal_melody on the helium-daw MCP server to add this melody to the live loop (track "topLine", instrument "lead_synth" unless they asked otherwise).`,
+        ].join('\n')
+      : [
+          `[STUDIO MIC at ${streamEntry.t}] "${transcript}"`,
+          `Current session: key=${this.session.state.session}, bpm=${this.session.state.bpm}, style=${this.session.state.style}, tracks=[${Object.keys(this.session.state.tracks).join(', ') || 'none'}].`,
+          `If this is a musical request, call the matching helium-daw MCP tool(s) immediately. If it is casual chatter/reaction (like "Nice.", "That's sick.", "Cool", laughter), do NOT call any tool and just reply "chatter".`,
+        ].join('\n');
+
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        content,
+        streamEntryId: streamEntry.id,
+        resolve,
+        reject,
+      });
+      this._drainQueue();
+    });
+  }
+
+  _drainQueue() {
+    if (this.inFlight || this.queue.length === 0) return;
+    if (!this.proc || !this.proc.stdin.writable) {
+      this.start();
+      setTimeout(() => this._drainQueue(), 300);
+      return;
+    }
+
+    const next = this.queue.shift();
+    this.inFlight = { ...next, responseText: '' };
+    this.session.setAgyStatus({ thinking: true });
+
+    const payload = JSON.stringify({
+      event: 'user',
+      message: { content: next.content },
+    });
+
+    try {
+      this.proc.stdin.write(`${payload}\n`);
+    } catch (err) {
+      this.inFlight = null;
+      this.session.setAgyStatus({ thinking: false, lastError: err.message });
+      next.reject(err);
+      this._drainQueue();
+    }
+  }
+}

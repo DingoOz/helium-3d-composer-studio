@@ -1,0 +1,366 @@
+// Dual-Path Ears for Helium · 3D Composer Studio:
+// 1) Universal Talk Mic (getUserMedia + MediaRecorder + live level meter + smart silence-end)
+//    Works in ALL browsers (Chrome, Chromium, Firefox, Brave, Edge) — Gemini Helium listens directly to the audio!
+// 2) Live Hum / Sing Pitch-to-MIDI Capture (Autocorrelation Hz -> quantized note list)
+
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+function hzToMidi(hz) {
+  return Math.round(69 + 12 * Math.log2(hz / 440));
+}
+
+function midiToName(midi) {
+  return `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
+}
+
+function durationMsToBeatLabel(ms, bpm) {
+  const beats = (ms / 1000) * (bpm / 60);
+  if (beats >= 1.5) return '1/2';
+  if (beats >= 0.75) return '1/4';
+  if (beats >= 0.375) return '1/8';
+  return '1/16';
+}
+
+// Robust autocorrelation pitch detector for vocals & humming (85 Hz .. 1100 Hz)
+function detectPitchHz(buffer, sampleRate) {
+  const size = buffer.length;
+  let rms = 0;
+  for (let i = 0; i < size; i++) rms += buffer[i] * buffer[i];
+  rms = Math.sqrt(rms / size);
+  if (rms < 0.018) return null;
+
+  let r1 = 0;
+  let r2 = size - 1;
+  const threshold = 0.15;
+  for (let i = 0; i < size / 2; i++) {
+    if (Math.abs(buffer[i]) < threshold) {
+      r1 = i;
+      break;
+    }
+  }
+  for (let i = 1; i < size / 2; i++) {
+    if (Math.abs(buffer[size - i]) < threshold) {
+      r2 = size - i;
+      break;
+    }
+  }
+  const sliced = buffer.slice(r1, r2);
+  const len = sliced.length;
+  if (len < 64) return null;
+
+  const minLag = Math.floor(sampleRate / 1100);
+  const maxLag = Math.min(len - 1, Math.floor(sampleRate / 85));
+  let bestLag = -1;
+  let bestCorr = 0;
+
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let corr = 0;
+    let energy = 0;
+    for (let i = 0; i < len - lag; i++) {
+      corr += sliced[i] * sliced[i + lag];
+      energy += sliced[i] * sliced[i];
+    }
+    const norm = energy > 0 ? corr / energy : 0;
+    if (norm > bestCorr) {
+      bestCorr = norm;
+      bestLag = lag;
+    }
+  }
+
+  if (bestCorr < 0.62 || bestLag <= 0) return null;
+  const hz = sampleRate / bestLag;
+  return hz >= 85 && hz <= 1100 ? hz : null;
+}
+
+function pickSupportedRecorderMime() {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+    'audio/mp4',
+  ];
+  for (const m of candidates) {
+    if (MediaRecorder.isTypeSupported?.(m)) return m;
+  }
+  return '';
+}
+
+export class StudioEars {
+  constructor({ onVoiceAudio, onInterim, onSpeechStatus, onHumNote, onHumFinished, getBpm }) {
+    this.onVoiceAudio = onVoiceAudio || (() => {});
+    this.onInterim = onInterim || (() => {});
+    this.onSpeechStatus = onSpeechStatus || (() => {});
+    this.onHumNote = onHumNote || (() => {});
+    this.onHumFinished = onHumFinished || (() => {});
+    this.getBpm = getBpm || (() => 122);
+
+    // Talk recording state (universal getUserMedia + MediaRecorder)
+    this.speechActive = false;
+    this.talkStream = null;
+    this.talkCtx = null;
+    this.talkAnalyser = null;
+    this.talkRecorder = null;
+    this.talkChunks = [];
+    this.talkRaf = null;
+    this.talkStartTime = 0;
+    this.heardVoiceInClip = false;
+    this.lastVoiceTime = 0;
+
+    // Hum pitch capture state
+    this.humActive = false;
+    this.micStream = null;
+    this.micCtx = null;
+    this.micAnalyser = null;
+    this.humRaf = null;
+    this.capturedNotes = [];
+    this.currentMidi = null;
+    this.currentNoteStart = 0;
+    this.humStartTime = 0;
+    this.stableCounter = 0;
+    this.candidateMidi = null;
+  }
+
+  async toggleSpeech() {
+    if (this.speechActive) {
+      this.stopSpeech(true);
+    } else {
+      await this.startSpeech();
+    }
+    return this.speechActive;
+  }
+
+  async startSpeech() {
+    if (this.speechActive) return;
+    if (this.humActive) this.stopHum();
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      this.onSpeechStatus(false, 'Microphone recording is unavailable in this browser.');
+      return;
+    }
+
+    try {
+      this.talkStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      this.onSpeechStatus(false, `Mic error: ${err.message}`);
+      return;
+    }
+
+    const mimeType = pickSupportedRecorderMime();
+    this.talkChunks = [];
+    this.talkRecorder = mimeType
+      ? new MediaRecorder(this.talkStream, { mimeType })
+      : new MediaRecorder(this.talkStream);
+
+    this.talkRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) this.talkChunks.push(e.data);
+    };
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    this.talkCtx = new AudioCtx();
+    const src = this.talkCtx.createMediaStreamSource(this.talkStream);
+    this.talkAnalyser = this.talkCtx.createAnalyser();
+    this.talkAnalyser.fftSize = 1024;
+    src.connect(this.talkAnalyser);
+
+    this.speechActive = true;
+    this.talkStartTime = performance.now();
+    this.heardVoiceInClip = false;
+    this.lastVoiceTime = this.talkStartTime;
+
+    this.talkRecorder.start(150);
+    this.onSpeechStatus(true, 'Recording');
+
+    const buf = new Float32Array(this.talkAnalyser.fftSize);
+    const meterLoop = () => {
+      if (!this.speechActive) return;
+      this.talkAnalyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const rms = Math.sqrt(sum / buf.length);
+      const now = performance.now();
+      const elapsedSec = ((now - this.talkStartTime) / 1000).toFixed(1);
+
+      const bars = Math.min(8, Math.round(rms * 55));
+      const meter = '█'.repeat(bars) + '░'.repeat(8 - bars);
+      this.onInterim(`🎙 Recording ${elapsedSec}s [${meter}] — pause or press M to send`);
+
+      // Detect active speech above ambient floor
+      if (rms > 0.025) {
+        this.heardVoiceInClip = true;
+        this.lastVoiceTime = now;
+      }
+
+      // Auto-send after 1.35s of silence once speech was detected, or at 10s safety cap
+      const silenceMs = now - this.lastVoiceTime;
+      const totalMs = now - this.talkStartTime;
+      if ((this.heardVoiceInClip && silenceMs > 1350 && totalMs > 900) || totalMs > 10000) {
+        this.stopSpeech(true);
+        return;
+      }
+
+      this.talkRaf = requestAnimationFrame(meterLoop);
+    };
+    meterLoop();
+  }
+
+  stopSpeech(sendAudio = true) {
+    if (!this.speechActive) return;
+    this.speechActive = false;
+
+    if (this.talkRaf) cancelAnimationFrame(this.talkRaf);
+    const durationMs = Math.max(100, Math.round(performance.now() - this.talkStartTime));
+    const recorder = this.talkRecorder;
+    const stream = this.talkStream;
+    const ctx = this.talkCtx;
+    this.talkRecorder = null;
+    this.talkStream = null;
+    this.talkCtx = null;
+
+    this.onSpeechStatus(false, 'Mic off');
+
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(this.talkChunks, { type: mimeType });
+        this.talkChunks = [];
+        stream?.getTracks().forEach((t) => t.stop());
+        ctx?.close().catch(() => {});
+
+        if (sendAudio && blob.size > 400) {
+          this.onInterim('🎙 Sending voice clip to Gemini Helium…');
+          this.onVoiceAudio(blob, durationMs);
+        } else {
+          this.onInterim('');
+        }
+      };
+      try {
+        recorder.stop();
+      } catch {
+        stream?.getTracks().forEach((t) => t.stop());
+        ctx?.close().catch(() => {});
+        this.onInterim('');
+      }
+    } else {
+      stream?.getTracks().forEach((t) => t.stop());
+      ctx?.close().catch(() => {});
+      this.onInterim('');
+    }
+  }
+
+  async toggleHum() {
+    if (this.humActive) {
+      this.stopHum();
+    } else {
+      await this.startHum();
+    }
+    return this.humActive;
+  }
+
+  async startHum() {
+    if (this.humActive) return;
+    if (this.speechActive) this.stopSpeech(false);
+
+    this.capturedNotes = [];
+    this.currentMidi = null;
+    this.candidateMidi = null;
+    this.stableCounter = 0;
+
+    try {
+      this.micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.micCtx = new AudioCtx();
+      const source = this.micCtx.createMediaStreamSource(this.micStream);
+      this.micAnalyser = this.micCtx.createAnalyser();
+      this.micAnalyser.fftSize = 2048;
+      source.connect(this.micAnalyser);
+
+      this.humActive = true;
+      this.humStartTime = performance.now();
+      const buf = new Float32Array(this.micAnalyser.fftSize);
+
+      const loop = () => {
+        if (!this.humActive) return;
+        this.micAnalyser.getFloatTimeDomainData(buf);
+        const hz = detectPitchHz(buf, this.micCtx.sampleRate);
+        const now = performance.now();
+
+        if (hz) {
+          const midi = hzToMidi(hz);
+          if (midi === this.candidateMidi) {
+            this.stableCounter++;
+          } else {
+            this.candidateMidi = midi;
+            this.stableCounter = 1;
+          }
+
+          if (this.stableCounter >= 3 && midi !== this.currentMidi) {
+            this._commitCurrentNote(now);
+            this.currentMidi = midi;
+            this.currentNoteStart = now;
+          }
+        } else {
+          this.stableCounter = 0;
+          if (this.currentMidi !== null && now - this.currentNoteStart > 90) {
+            this._commitCurrentNote(now);
+            this.currentMidi = null;
+          }
+        }
+
+        this.humRaf = requestAnimationFrame(loop);
+      };
+      loop();
+    } catch (err) {
+      this.humActive = false;
+      throw err;
+    }
+  }
+
+  _commitCurrentNote(now) {
+    if (this.currentMidi === null) return;
+    const durationMs = Math.round(now - this.currentNoteStart);
+    if (durationMs < 85) return;
+
+    const bpm = this.getBpm();
+    const startSec = Math.max(0, (this.currentNoteStart - this.humStartTime) / 1000);
+    const startBeat = Math.round(startSec * (bpm / 60) * 4) / 4;
+    const hz = Number((440 * Math.pow(2, (this.currentMidi - 69) / 12)).toFixed(1));
+    const noteObj = {
+      note: midiToName(this.currentMidi),
+      midi: this.currentMidi,
+      hz,
+      startBeat,
+      durationMs,
+      beat: durationMsToBeatLabel(durationMs, bpm),
+      dur: `${(durationMs / 1000).toFixed(2)}s (${durationMs}ms)`,
+    };
+    this.capturedNotes.push(noteObj);
+    this.onHumNote(noteObj);
+  }
+
+  stopHum() {
+    if (!this.humActive) return;
+    this._commitCurrentNote(performance.now());
+    this.humActive = false;
+    if (this.humRaf) cancelAnimationFrame(this.humRaf);
+    if (this.micStream) {
+      this.micStream.getTracks().forEach((t) => t.stop());
+      this.micStream = null;
+    }
+    if (this.micCtx) {
+      this.micCtx.close().catch(() => {});
+      this.micCtx = null;
+    }
+
+    const notes = this.capturedNotes.slice();
+    this.capturedNotes = [];
+    if (notes.length > 0) {
+      this.onHumFinished(notes);
+    }
+  }
+}
