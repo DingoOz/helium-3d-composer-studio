@@ -1,11 +1,49 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { StudioSession } from '../server/session.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
 import { computeFrameStats } from '../public/ears.js';
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
+  const missingBin = fileURLToPath(new URL('./missing-agy-executable', import.meta.url));
+
+  it('rejects active and queued prompts on launch failure and releases setup', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session, { cwd: process.cwd(), agyBin: missingBin });
+    await Promise.all([
+      assert.rejects(bridge.sendVoicePrompt('Add bass'), /Could not launch/),
+      assert.rejects(bridge.sendVoiceAudio('clip.wav'), /Could not launch/),
+      bridge.readyPromise,
+    ]);
+    assert.equal(bridge.inFlight, null);
+    assert.equal(bridge.queue.length, 0);
+    assert.equal(session.activePromptEventId, null);
+    assert.equal(session.state.agyStatus.thinking, false);
+    assert.equal(bridge.isStarting(), false);
+  });
+
+  it('settles prompts on stop and ignores late events from the retired child', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session, { cwd: process.cwd(), agyBin: missingBin });
+    const first = assert.rejects(bridge.sendVoicePrompt('Play'), /stopped/);
+    const queued = assert.rejects(bridge.sendVoicePrompt('Add drums'), /stopped/);
+    const ready = bridge.readyPromise;
+    const retired = bridge.proc;
+    bridge.stop();
+    const replacement = { stdin: { writable: true, write() {} } };
+    bridge.proc = replacement;
+    const next = bridge.sendVoicePrompt('Set tempo');
+    retired.stdout.emit('data', Buffer.from('{"event":"result","result":{"response":"old"}}\n'));
+    retired.emit('close', 1);
+    await Promise.all([first, queued, ready]);
+    assert.equal(bridge.proc, replacement);
+    assert.ok(bridge.inFlight);
+    bridge._handleStdoutLine('{"event":"result","result":{"response":"new"}}');
+    assert.equal((await next).response, 'new');
+  });
+
   it('#1: detects local STT availability and falls back gracefully when unavailable', async () => {
     const info = await detectLocalStt();
     assert.equal(typeof info.found, 'boolean');
