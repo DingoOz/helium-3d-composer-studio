@@ -17,8 +17,9 @@ function escapeHtml(str) {
 }
 
 export class StudioDrawer {
-  constructor(rootEl, { onDirectTool, onLoadDrumSample }) {
+  constructor(rootEl, { onDirectTool, onLoadDrumSample, onToggle }) {
     this.root = rootEl;
+    this.onToggle = onToggle || (() => {});
     this.onDirectTool = onDirectTool || (() => {});
     this.onLoadDrumSample = onLoadDrumSample || (() => {});
 
@@ -111,6 +112,7 @@ export class StudioDrawer {
   toggle(forceState = null) {
     this.isOpen = forceState !== null ? Boolean(forceState) : !this.isOpen;
     this.root.classList.toggle('hidden', !this.isOpen);
+    this.onToggle(this.isOpen);
     if (this.isOpen && this.state) {
       this.render();
     }
