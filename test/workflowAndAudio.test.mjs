@@ -141,6 +141,24 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     }
   });
 
+  it('#4: quantizes interior pitch, timing, length and velocity edits while keeping mixer changes live', () => {
+    for (const edit of [{ midi: 67 }, { startBeat: 1.25 }, { durationBeats: 2 }, { velocity: 0.4 }]) {
+      const engine = new StudioAudioEngine();
+      engine.ctx = { currentTime: 0 };
+      const notes = [60, 62, 64].map((midi, startBeat) => ({ midi, startBeat, durationBeats: 1, velocity: 0.8 }));
+      engine.updateState({ playing: true, tracks: { lead: { notes, gain: 1 } } });
+      const next = structuredClone(engine.state);
+      Object.assign(next.tracks.lead.notes[1], edit);
+      next.tracks.lead.gain = 0.5;
+      engine.updateState(next);
+      assert.equal(engine.pendingState, next);
+      assert.equal(engine.state.tracks.lead.gain, 0.5);
+      assert.notDeepEqual(engine.state.tracks.lead.notes[1], next.tracks.lead.notes[1]);
+      engine._commitPendingState();
+      assert.deepEqual(engine.state.tracks.lead.notes[1], next.tracks.lead.notes[1]);
+    }
+  });
+
   it('#4 & #5: queues arrangement changes to bar boundary while applying mixer/FX edits instantly', () => {
     const qEvents = [];
     const engine = new StudioAudioEngine({
