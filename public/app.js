@@ -331,12 +331,53 @@ function renderHistoryControls() {
   takesSelect.disabled = takes.length === 0;
 }
 
+// The tool call can be taller than the whole log. Keep the latest spoken
+// request visible independently of the scroll position of its JSON card.
+const latestVoice = document.getElementById('latest-voice');
+const editVoice = document.createElement('button');
+editVoice.type = 'button';
+editVoice.className = 'mute-btn';
+editVoice.textContent = 'Correct';
+editVoice.title = 'Edit the last transcript before sending it again';
+editVoice.addEventListener('click', () => {
+  if (promptInput.value) return;
+  promptInput.value = editVoice.value;
+  promptInput.focus();
+  promptInput.select();
+  editVoice.disabled = true;
+});
+promptInput.addEventListener('input', () => { editVoice.disabled = Boolean(promptInput.value); });
+
+function showVoiceEntry(entry) {
+  if (!entry?.status || entry.event !== 'voice.prompt') return;
+  if (Number(latestVoice.dataset.id) > entry.id) return;
+  latestVoice.dataset.id = String(entry.id);
+  const actions = [entry.intent].flat().map(i => {
+    if (i?.action === 'session.control' && i.bpm) return `Tempo ${i.bpm} BPM`;
+    if (i?.action === 'session.control' && typeof i.playing === 'boolean') return i.playing ? 'Playing' : 'Paused';
+    if (i?.action === 'compose.generate_drums') return i.drumKit ? `Drums (${i.drumKit})` : 'Drums';
+    if (i?.action === 'compose.generate_bassline') return 'Bass line';
+    return i?.action;
+  }).filter(Boolean);
+  const outcome = entry.status === 'Applied' ? actions.join(', ') : entry.status;
+  const words = entry.transcript ? `“${entry.transcript}”` : '';
+  const summary = ['Mic', words, outcome].filter(Boolean).join(' · ');
+  latestVoice.textContent = latestVoice.title = summary;
+  if (entry.transcript && (entry.status === 'No action' || entry.status === 'Failed')) {
+    editVoice.value = entry.transcript;
+    editVoice.disabled = Boolean(promptInput.value);
+    latestVoice.append(' ', editVoice);
+  }
+  latestVoice.hidden = false;
+}
+
 function createLogCard(entry) {
   const div = document.createElement('div');
   const isTool = entry.event === 'tool.call';
   const isPitch = entry.event === 'pitch.note' || entry.event === 'voice.hum';
   div.className = `log-card${isTool ? ' tool' : isPitch ? ' pitch' : ''}`;
   if (entry.id) div.dataset.entryId = String(entry.id);
+  if (entry.status && entry.event === 'voice.prompt') div.classList.add('voice');
 
   let display;
   if (entry.event === 'pitch.note') {
@@ -354,6 +395,7 @@ function createLogCard(entry) {
       event: entry.event,
       inst: entry.inst || 'voice_engine',
       transcript: entry.transcript,
+      status: entry.status,
       ...(entry.intent ? { intent: entry.intent } : {}),
     };
   }
@@ -363,14 +405,20 @@ function createLogCard(entry) {
 
 function updateStreamCard(entry) {
   if (!entry?.id) return;
+  showVoiceEntry(entry);
   const existing = jsonLog.querySelector(`[data-entry-id="${entry.id}"]`);
   if (existing) {
+    const following = jsonLog.scrollHeight - jsonLog.scrollTop - jsonLog.clientHeight < 8;
     const replacement = createLogCard(entry);
     existing.replaceWith(replacement);
+    if (following) jsonLog.scrollTop = jsonLog.scrollHeight;
   }
 }
 
 function renderStreamLog(entries) {
+  latestVoice.hidden = true;
+  delete latestVoice.dataset.id;
+  showVoiceEntry(entries.findLast(e => e.event === 'voice.prompt' && e.status));
   jsonLog.innerHTML = '';
   for (const entry of entries.slice(-40)) {
     jsonLog.appendChild(createLogCard(entry));
@@ -379,6 +427,7 @@ function renderStreamLog(entries) {
 }
 
 function appendStreamCard(entry) {
+  showVoiceEntry(entry);
   jsonLog.appendChild(createLogCard(entry));
   while (jsonLog.children.length > 50) {
     jsonLog.removeChild(jsonLog.firstChild);
@@ -950,6 +999,7 @@ promptForm.addEventListener('submit', async (e) => {
   const text = promptInput.value.trim();
   if (!text) return;
   promptInput.value = '';
+  editVoice.disabled = false;
   sendWs({ type: 'voice_prompt', transcript: text, source: 'voice_engine' });
 });
 
