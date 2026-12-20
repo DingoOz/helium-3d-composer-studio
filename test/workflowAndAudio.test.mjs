@@ -7,7 +7,7 @@ import { StudioSession } from '../server/session.mjs';
 import { executeDawTool } from '../server/mcp.mjs';
 import { exportSessionToMidi } from '../server/midiExport.mjs';
 import { listStarterPresets } from '../server/presets.mjs';
-import { encodeAudioBufferToWav, createZipArchive } from '../public/wavExporter.js';
+import { audibleTracks, encodeAudioBufferToWav, createZipArchive } from '../public/wavExporter.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Roll Sync, Auto-Save & Presets', () => {
@@ -83,6 +83,24 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(zip[zip.length - 21], 0x4b);
     assert.equal(zip[zip.length - 20], 0x05);
     assert.equal(zip[zip.length - 19], 0x06);
+  });
+
+  it('#11: MIDI, WAV and stem selection follows mixer solos and mutes', () => {
+    const session = new StudioSession();
+    session.loadPreset('disco-d-minor');
+    const names = () => audibleTracks(session.state).map((track) => track.name).sort();
+    const midi = (opts) => exportSessionToMidi(session.state, opts);
+    session.setPatch({ track: 'bass', solo: true });
+    assert.deepEqual(names(), ['bass']);
+    assert.equal(midi().readUInt16BE(10), 2); // tempo plus bass
+    assert.ok(midi().includes('bass ('));
+    assert.equal(midi().includes('drums ('), false);
+    session.setPatch({ track: 'arp', solo: true });
+    assert.deepEqual(names(), ['arp', 'bass']);
+    session.setPatch({ track: 'bass', muted: true });
+    assert.deepEqual(names(), ['arp']);
+    assert.equal(midi().includes('bass ('), false);
+    assert.equal(midi({ includeMuted: true }).readUInt16BE(10), 5);
   });
 
   it('#13: syncs Piano Roll note edits back to StudioSession with full Undo support', () => {
