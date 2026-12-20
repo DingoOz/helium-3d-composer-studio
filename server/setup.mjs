@@ -24,6 +24,8 @@ export function loadLocalConfig(rootDir) {
     return {
       agyBin: typeof parsed.agyBin === 'string' ? parsed.agyBin.trim() : '',
       model: typeof parsed.model === 'string' ? parsed.model.trim() : '',
+      whisperModel: typeof parsed.whisperModel === 'string' ? parsed.whisperModel.trim() : '',
+      whisperCpuOnly: parsed.whisperCpuOnly === true,
       sttMode: ALLOWED_STT_MODES.has(parsed.sttMode) ? parsed.sttMode : 'auto',
       chatterFilter: typeof parsed.chatterFilter === 'boolean' ? parsed.chatterFilter : true,
     };
@@ -37,6 +39,9 @@ export function saveLocalConfig(rootDir, patch) {
   const next = {
     agyBin: typeof patch.agyBin === 'string' ? patch.agyBin.trim() : current.agyBin,
     model: typeof patch.model === 'string' ? patch.model.trim() : current.model,
+    // A filesystem path is a host setting, never a browser-supplied override.
+    ...(current.whisperModel ? { whisperModel: current.whisperModel } : {}),
+    ...(current.whisperCpuOnly ? { whisperCpuOnly: true } : {}),
     sttMode: ALLOWED_STT_MODES.has(patch.sttMode) ? patch.sttMode : current.sttMode,
     chatterFilter: typeof patch.chatterFilter === 'boolean' ? patch.chatterFilter : current.chatterFilter,
   };
@@ -128,7 +133,7 @@ export async function checkSetupStatus({ rootDir, port, agyBridge, session }) {
   const [agyBinInfo, ffmpegPath, sttInfo] = await Promise.all([
     resolveAgyBinary(rootDir),
     whichCmd('ffmpeg'),
-    detectLocalStt(),
+    detectLocalStt(cfg.whisperModel),
   ]);
 
   const agyStatus = session.state.agyStatus || {};
@@ -146,6 +151,7 @@ export async function checkSetupStatus({ rootDir, port, agyBridge, session }) {
     ffmpegPath: ffmpegPath || '',
     sttFound: Boolean(sttInfo.found),
     sttBackend: sttInfo.backend || 'none',
+    sttModel: sttInfo.backend === 'whisper.cpp' ? path.basename(sttInfo.modelPath) : '',
     sttPath: sttInfo.path || '',
     sttMode: cfg.sttMode || 'auto',
     chatterFilter: cfg.chatterFilter !== false,

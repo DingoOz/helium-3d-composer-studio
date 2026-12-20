@@ -39,6 +39,12 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 4. Open **http://127.0.0.1:4321** in your browser. If `agy` is not found or not signed in yet, an **Initial Setup Screen** will open automatically so you can verify `agy` / `ffmpeg` status or link a custom local `agy` binary path (stored locally in gitignored `.studio-config.json`). You can also reopen it anytime via **⚙ Setup** in the top bar.
 5. Click once to enable Web Audio, and start talking (`M`), humming (`H`), typing, or clicking the quick jam chips.
 
+### Local speech recognition
+
+For short music commands, whisper.cpp gets a studio vocabulary hint. To choose a higher accuracy English model, set `whisperModel` to the absolute path of an installed model in the host's gitignored `.studio-config.json` and restart Helium. `HELIUM_WHISPER_MODEL` takes precedence. Larger models may need more time and memory. The setup status API reports the detected model filename.
+
+Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads. Choose **Local Fast STT Only** to keep mic audio local when the recognizer fails. Auto mode can fall back to native audio. Recognized text is still sent to the composer.
+
 ## Controls & Keyboard Shortcuts
 
 - `Space` — Play / Pause live loop
