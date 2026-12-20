@@ -240,6 +240,10 @@ export class StudioAudioEngine {
 
   clearVocalAudio() {
     this.vocalBuffer = null;
+    this._stopVocalPlayback();
+  }
+
+  _stopVocalPlayback() {
     if (this.activeVocalSource) {
       try {
         this.activeVocalSource.stop();
@@ -276,6 +280,8 @@ export class StudioAudioEngine {
   // Issue #4: Live mixer/FX edits apply immediately; arrangement changes quantize to boundary
   updateState(newState) {
     if (!newState) return;
+    // A scheduled buffer keeps playing independently of the transport tick.
+    if (!newState.playing) this._stopVocalPlayback();
     if (!this.state) {
       this.state = newState;
       this._syncAllTrackBusses();
@@ -583,6 +589,7 @@ export class StudioAudioEngine {
   }
 
   stopScheduler() {
+    this._stopVocalPlayback();
     if (this.ticker) {
       this.ticker.stop();
       this.ticker = null;
