@@ -109,6 +109,26 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(session.state.tracks.topLine.notes.length, 2);
   });
 
+  it('#4: schedules the boundary itself at the new tempo and loop length', () => {
+    const engine = new StudioAudioEngine();
+    engine.ctx = { currentTime: 0 };
+    const tracks = { lead: { notes: [{ midi: 60, startBeat: 0 }] } };
+    engine.updateState({ playing: true, bpm: 120, bars: 4, tracks });
+    engine.currentStep = 15;
+    engine.scheduleAheadSec = 0.4;
+    engine.updateState({ playing: true, bpm: 60, bars: 1, tracks });
+    const scheduled = [];
+    engine._scheduleBeat = (beat, time, bpm) => scheduled.push([beat, time, bpm]);
+    engine._schedulerTick();
+    assert.deepEqual(scheduled, [
+      [3.75, 0, 120],
+      [0, 0.125, 60],
+      [0.25, 0.375, 60],
+    ]);
+    assert.equal(engine.currentStep, 2);
+    assert.equal(engine.nextStepTime, 0.625);
+  });
+
   it('#14: supports all 5 starter presets, portable .helium.json export/import, and disk auto-save restore', () => {
     const presets = listStarterPresets();
     assert.equal(presets.length, 5);
