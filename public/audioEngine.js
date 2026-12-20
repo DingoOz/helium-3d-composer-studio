@@ -738,7 +738,7 @@ export class StudioAudioEngine {
           const exactTime = time + Math.max(0, deltaBeats) * secPerBeat;
           const durSec = Math.max(0.055, (note.durationBeats || 0.25) * secPerBeat);
           this._triggerSynth(track, note, exactTime, durSec, bpm);
-          this._sendMidiNote(track, note, durSec);
+          this._sendMidiNote(track, note, exactTime, durSec);
 
           const delayMs = Math.max(0, (exactTime - this.ctx.currentTime) * 1000);
           setTimeout(() => this.onNoteTriggered(track, note), delayMs);
@@ -747,18 +747,17 @@ export class StudioAudioEngine {
     }
   }
 
-  _sendMidiNote(track, note, durSec) {
-    if (!this.selectedMidiOutput) return;
+  _sendMidiNote(track, note, time, durSec) {
+    const output = this.selectedMidiOutput;
+    if (!output) return;
     const ch = Math.max(0, Math.min(15, (track.midiChannel || 1) - 1));
-    const midi = Math.max(0, Math.min(127, Math.round(note.midi || 60)));
+    const midi = Math.max(0, Math.min(127, Math.round(note.midi ?? 60)));
     const vel = Math.max(1, Math.min(127, Math.round((note.velocity || 0.8) * 127)));
+    // Web MIDI timestamps use performance time in ms, Web Audio uses seconds.
+    const startMs = performance.now() + Math.max(0, time - this.ctx.currentTime) * 1000;
     try {
-      this.selectedMidiOutput.send([0x90 | ch, midi, vel]);
-      setTimeout(() => {
-        try {
-          this.selectedMidiOutput?.send([0x80 | ch, midi, 0]);
-        } catch {}
-      }, Math.max(30, durSec * 1000));
+      output.send([0x90 | ch, midi, vel], startMs);
+      output.send([0x80 | ch, midi, 0], startMs + Math.max(30, durSec * 1000));
     } catch {}
   }
 

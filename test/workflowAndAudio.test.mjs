@@ -11,6 +11,25 @@ import { encodeAudioBufferToWav, createZipArchive } from '../public/wavExporter.
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Roll Sync, Auto-Save & Presets', () => {
+  it('schedules both MIDI messages on the original device at the exact swung note time', () => {
+    const engine = new StudioAudioEngine();
+    engine.ctx = { currentTime: 1 };
+    const note = { midi: 0, startBeat: 0.125, durationBeats: 0.25, velocity: 1 };
+    engine.state = { tracks: { lead: { midiChannel: 3, notes: [note] } } };
+    engine._triggerSynth = () => {};
+    const sent = [];
+    engine.selectedMidiOutput = { send: (data, time) => sent.push({ data, time }) };
+    const before = performance.now();
+    engine._scheduleBeat(0, 1.1, 120);
+    const after = performance.now();
+    engine.selectMidiOutput(null);
+
+    assert.deepEqual(sent.map((m) => m.data), [[0x92, 0, 127], [0x82, 0, 0]]);
+    // 100 ms lookahead + 1/8 beat at 120 BPM.
+    assert.ok(sent[0].time >= before + 162.5 && sent[0].time <= after + 162.5 + 0.001);
+    assert.ok(Math.abs(sent[1].time - sent[0].time - 125) < 0.001);
+  });
+
   it('#11: exports valid Standard MIDI File (Format 1) preserving tracks, tempo, and drum channel 10', () => {
     const session = new StudioSession();
     session.loadPreset('disco-d-minor');
