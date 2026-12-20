@@ -553,7 +553,183 @@ export function expandProgressionSlots(progression, totalBars = 4, options = {})
   return slots;
 }
 
-export function generateHarmonyNotes(progression, totalBars, bpm, style = 'disco', voicing = 'close') {
+export const GROOVE_TEMPLATES = {
+  disco: {
+    name: '70s Disco Push',
+    swing: 0.16,
+    swingGrid: '16th',
+    humanize: 0.35,
+    jitterMs: 8,
+    snareLaybackMs: 3,
+    hatPushMs: -4,
+    ghostSnares: true,
+    drumFill: true,
+  },
+  funk: {
+    name: 'Laid-Back Funk Pocket',
+    swing: 0.34,
+    swingGrid: '16th',
+    humanize: 0.52,
+    jitterMs: 11,
+    snareLaybackMs: 9,
+    hatPushMs: -2,
+    ghostSnares: true,
+    drumFill: true,
+  },
+  house: {
+    name: 'MPC 16-Swing House',
+    swing: 0.22,
+    swingGrid: '16th',
+    humanize: 0.24,
+    jitterMs: 6,
+    snareLaybackMs: 2,
+    hatPushMs: -3,
+    ghostSnares: false,
+    drumFill: true,
+  },
+  lofi: {
+    name: 'Dusty Lo-Fi Shuffle',
+    swing: 0.44,
+    swingGrid: '16th',
+    humanize: 0.68,
+    jitterMs: 14,
+    snareLaybackMs: 13,
+    hatPushMs: 5,
+    ghostSnares: true,
+    drumFill: true,
+  },
+  synthwave: {
+    name: 'Tight Analog Drive',
+    swing: 0.06,
+    swingGrid: '16th',
+    humanize: 0.22,
+    jitterMs: 5,
+    snareLaybackMs: 4,
+    hatPushMs: 0,
+    ghostSnares: false,
+    drumFill: true,
+  },
+  techno: {
+    name: 'Berlin Grid Drive',
+    swing: 0.04,
+    swingGrid: '16th',
+    humanize: 0.14,
+    jitterMs: 4,
+    snareLaybackMs: 0,
+    hatPushMs: -2,
+    ghostSnares: false,
+    drumFill: true,
+  },
+  ambient: {
+    name: 'Floating Drift',
+    swing: 0.1,
+    swingGrid: '8th',
+    humanize: 0.45,
+    jitterMs: 12,
+    snareLaybackMs: 6,
+    hatPushMs: 0,
+    ghostSnares: false,
+    drumFill: false,
+  },
+};
+
+export function getGrooveTemplate(style = 'disco') {
+  const s = String(style || 'disco').toLowerCase();
+  return GROOVE_TEMPLATES[s] || GROOVE_TEMPLATES.disco;
+}
+
+function deterministicNoise(seed) {
+  // Deterministic PRNG in [-1, 1] so regenerated grooves are musical & reproducible
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+export function applyHumanization(
+  notes,
+  {
+    bpm = 122,
+    totalBars = 4,
+    style = 'disco',
+    role = 'harmony',
+    swing = null,
+    humanize = null,
+    seedOffset = 0,
+  } = {},
+) {
+  const tpl = getGrooveTemplate(style);
+  const effSwing = Math.max(0, Math.min(0.75, swing !== null && swing !== undefined ? Number(swing) : tpl.swing));
+  const effHumanize = Math.max(
+    0,
+    Math.min(1, humanize !== null && humanize !== undefined ? Number(humanize) : tpl.humanize),
+  );
+  const totalBeats = Math.max(4, totalBars * 4);
+  const secPerBeat = 60 / Math.max(40, bpm || 122);
+  const maxSwingBeats = tpl.swingGrid === '8th' ? 0.166 : 0.083; // up to triplet feel
+
+  return (notes || []).map((n, idx) => {
+    const rawBeat = Number(n.startBeat) || 0;
+    const step16 = Math.round(rawBeat * 4);
+    const step8 = Math.round(rawBeat * 2);
+    const inBarStep = ((step16 % 16) + 16) % 16;
+
+    // 1. Swing offset on off-beat 16ths (or 8ths for ambient)
+    let swingOffsetBeats = 0;
+    if (effSwing > 0.001) {
+      if (tpl.swingGrid === '8th') {
+        const isOffEighth = Math.abs(rawBeat * 2 - step8) < 0.08 && step8 % 2 === 1;
+        if (isOffEighth) swingOffsetBeats = effSwing * maxSwingBeats;
+      } else {
+        const isOffSixteenth = Math.abs(rawBeat * 4 - step16) < 0.08 && step16 % 2 === 1;
+        if (isOffSixteenth) swingOffsetBeats = effSwing * maxSwingBeats;
+      }
+    }
+
+    // 2. Style-specific pocket micro-timing + deterministic ±5..15ms human jitter
+    let pocketMs = 0;
+    if (role === 'drums') {
+      if (n.midi === 38 || n.midi === 39) pocketMs = tpl.snareLaybackMs * effHumanize;
+      else if (n.midi === 42 || n.midi === 46) pocketMs = tpl.hatPushMs * effHumanize;
+    } else if (role === 'harmony' && inBarStep % 4 !== 0) {
+      pocketMs = tpl.hatPushMs * 0.5 * effHumanize;
+    }
+
+    const jitterAmpMs = tpl.jitterMs * effHumanize;
+    // Anchor kick on beat 1 tight so downbeats lock solidly
+    const isAnchorDownbeat = role === 'drums' && n.midi === 36 && inBarStep === 0;
+    const jitterMs = isAnchorDownbeat
+      ? 0
+      : deterministicNoise(idx * 1.37 + rawBeat * 7.13 + n.midi * 0.41 + seedOffset) * jitterAmpMs;
+    const totalOffsetMs = pocketMs + jitterMs;
+    const microBeats = totalOffsetMs / 1000 / secPerBeat;
+
+    let shiftedBeat = rawBeat + swingOffsetBeats + microBeats;
+    if (shiftedBeat < 0) shiftedBeat = 0;
+    if (shiftedBeat >= totalBeats - 0.01) shiftedBeat = totalBeats - 0.01;
+
+    // 3. Phrase velocity curve (bar downbeat lift, gentle arch across 4-bar phrase, subtle jitter)
+    const phrasePos = (rawBeat % totalBeats) / totalBeats;
+    const phraseLift = 0.94 + 0.1 * Math.sin(phrasePos * Math.PI);
+    const beatAccent = inBarStep === 0 ? 1.05 : inBarStep === 8 ? 1.02 : inBarStep % 2 === 1 ? 0.94 : 1.0;
+    const velJitter = 1 + deterministicNoise(idx * 2.91 + n.midi * 0.73 + seedOffset) * 0.07 * effHumanize;
+    const newVel = Math.max(0.15, Math.min(1.0, (n.velocity ?? 0.8) * phraseLift * beatAccent * velJitter));
+
+    return {
+      ...n,
+      startBeat: Number(shiftedBeat.toFixed(4)),
+      velocity: Number(newVel.toFixed(2)),
+      timingOffsetMs: Number((swingOffsetBeats * secPerBeat * 1000 + totalOffsetMs).toFixed(1)),
+    };
+  });
+}
+
+export function generateHarmonyNotes(
+  progression,
+  totalBars,
+  bpm,
+  style = 'disco',
+  voicing = 'close',
+  grooveOpts = {},
+) {
   const slots = expandProgressionSlots(progression, totalBars, { voiceLead: true, voicing });
   const notes = [];
   const s = (style || 'disco').toLowerCase();
@@ -622,10 +798,18 @@ export function generateHarmonyNotes(progression, totalBars, bpm, style = 'disco
       }
     }
   }
-  return notes;
+  return applyHumanization(notes, {
+    bpm,
+    totalBars,
+    style: s,
+    role: 'harmony',
+    swing: grooveOpts.swing,
+    humanize: grooveOpts.humanize,
+    seedOffset: 11,
+  });
 }
 
-export function generateBasslineNotes(progression, totalBars, bpm, style = 'disco') {
+export function generateBasslineNotes(progression, totalBars, bpm, style = 'disco', grooveOpts = {}) {
   const slots = expandProgressionSlots(progression, totalBars);
   const notes = [];
   const s = (style || 'disco').toLowerCase();
@@ -696,10 +880,18 @@ export function generateBasslineNotes(progression, totalBars, bpm, style = 'disc
       }
     }
   }
-  return notes;
+  return applyHumanization(notes, {
+    bpm,
+    totalBars,
+    style: s,
+    role: 'bass',
+    swing: grooveOpts.swing,
+    humanize: grooveOpts.humanize,
+    seedOffset: 23,
+  });
 }
 
-export function generateArpNotes(progression, totalBars, bpm, style = 'disco', octaveShift = 1) {
+export function generateArpNotes(progression, totalBars, bpm, style = 'disco', octaveShift = 1, grooveOpts = {}) {
   const slots = expandProgressionSlots(progression, totalBars);
   const notes = [];
   const stepSize = style === 'ambient' ? 0.5 : 0.25; // 16th-note sparkle
@@ -716,46 +908,87 @@ export function generateArpNotes(progression, totalBars, bpm, style = 'disco', o
       stepIdx++;
     }
   }
-  return notes;
+  return applyHumanization(notes, {
+    bpm,
+    totalBars,
+    style,
+    role: 'arp',
+    swing: grooveOpts.swing,
+    humanize: grooveOpts.humanize,
+    seedOffset: 37,
+  });
 }
 
-export function generateDrumNotes(totalBars, bpm, style = 'disco') {
+export function generateDrumNotes(totalBars, bpm, style = 'disco', grooveOpts = {}) {
   const notes = [];
   const s = (style || 'disco').toLowerCase();
-  // MIDI drum map: 36=Kick, 38=Snare, 39=Clap, 42=ClosedHat, 46=OpenHat
+  const tpl = getGrooveTemplate(s);
+  const wantFill = grooveOpts.drumFill !== undefined ? Boolean(grooveOpts.drumFill) : tpl.drumFill;
+  const wantGhosts = grooveOpts.ghostSnares !== undefined ? Boolean(grooveOpts.ghostSnares) : tpl.ghostSnares;
+
+  // MIDI drum map: 36=Kick, 38=Snare, 39=Clap, 42=ClosedHat, 43=LowTom, 45=MidTom, 46=OpenHat, 48=HiTom
   for (let bar = 0; bar < totalBars; bar++) {
     const base = bar * 4;
+    const isTurnaroundBar = wantFill && ((bar + 1) % 4 === 0 || (totalBars < 4 && bar === totalBars - 1));
+
     if (s === 'disco' || s === 'house') {
       // Four-on-the-floor kick
       for (let b = 0; b < 4; b++) {
-        notes.push(makeNoteEvent(36, base + b, 0.25, bpm, 0.96));
+        notes.push(makeNoteEvent(36, base + b, 0.25, bpm, b === 0 ? 0.98 : 0.93));
       }
       // Snare + clap on 2 and 4
       notes.push(makeNoteEvent(38, base + 1, 0.25, bpm, 0.86));
       notes.push(makeNoteEvent(39, base + 1, 0.25, bpm, 0.76));
       notes.push(makeNoteEvent(38, base + 3, 0.25, bpm, 0.88));
       notes.push(makeNoteEvent(39, base + 3, 0.25, bpm, 0.78));
-      // Classic disco crisp closed + open off-beat hi-hats
+      // Subtle ghost snare hits for live disco pocket
+      if (wantGhosts) {
+        notes.push(makeNoteEvent(38, base + 1.75, 0.15, bpm, 0.34));
+        if (!isTurnaroundBar) {
+          notes.push(makeNoteEvent(38, base + 3.75, 0.15, bpm, 0.36));
+        }
+      }
+      // Classic disco crisp closed + open off-beat hi-hats with velocity contour
       for (let step = 0; step < 16; step++) {
+        if (isTurnaroundBar && step >= 12) continue; // make room for turnaround fill
         const beat = base + step * 0.25;
         if (step % 4 === 2) {
-          notes.push(makeNoteEvent(46, beat, 0.35, bpm, 0.72)); // sizzling open hat on "&"
+          notes.push(makeNoteEvent(46, beat, 0.35, bpm, 0.72 + (step === 10 ? 0.06 : 0)));
         } else if (step % 2 === 0) {
-          notes.push(makeNoteEvent(42, beat, 0.15, bpm, 0.5));
+          notes.push(makeNoteEvent(42, beat, 0.15, bpm, step % 4 === 0 ? 0.56 : 0.44));
         } else if (s === 'disco' && (step === 7 || step === 15)) {
-          notes.push(makeNoteEvent(42, beat, 0.12, bpm, 0.42));
+          notes.push(makeNoteEvent(42, beat, 0.12, bpm, 0.4));
         }
       }
     } else if (s === 'funk') {
-      [0, 1.75, 2.5].forEach((b) => notes.push(makeNoteEvent(36, base + b, 0.25, bpm, 0.95)));
+      [0, 1.75, 2.5].forEach((b, i) => notes.push(makeNoteEvent(36, base + b, 0.25, bpm, i === 0 ? 0.96 : 0.88)));
       [1, 3].forEach((b) => notes.push(makeNoteEvent(38, base + b, 0.25, bpm, 0.9)));
+      if (wantGhosts) {
+        // Signature funk ghost-note snares
+        notes.push(makeNoteEvent(38, base + 0.75, 0.12, bpm, 0.32));
+        notes.push(makeNoteEvent(38, base + 2.25, 0.12, bpm, 0.35));
+        if (!isTurnaroundBar) {
+          notes.push(makeNoteEvent(38, base + 3.75, 0.12, bpm, 0.38));
+        }
+      }
       for (let step = 0; step < 16; step++) {
-        notes.push(makeNoteEvent(step === 14 ? 46 : 42, base + step * 0.25, 0.15, bpm, step % 2 === 0 ? 0.65 : 0.4));
+        if (isTurnaroundBar && step >= 12) continue;
+        notes.push(
+          makeNoteEvent(
+            step === 14 ? 46 : 42,
+            base + step * 0.25,
+            0.15,
+            bpm,
+            step % 4 === 0 ? 0.68 : step % 2 === 0 ? 0.54 : 0.36,
+          ),
+        );
       }
     } else if (s === 'techno') {
       for (let b = 0; b < 4; b++) {
         notes.push(makeNoteEvent(36, base + b, 0.25, bpm, 1.0));
-        notes.push(makeNoteEvent(46, base + b + 0.5, 0.3, bpm, 0.76));
+        if (!isTurnaroundBar || b < 3) {
+          notes.push(makeNoteEvent(46, base + b + 0.5, 0.3, bpm, 0.76));
+        }
       }
       notes.push(makeNoteEvent(39, base + 1, 0.25, bpm, 0.82));
       notes.push(makeNoteEvent(39, base + 3, 0.25, bpm, 0.82));
@@ -765,12 +998,34 @@ export function generateDrumNotes(totalBars, bpm, style = 'disco') {
       notes.push(makeNoteEvent(36, base + 2.5, 0.25, bpm, 0.84));
       notes.push(makeNoteEvent(38, base + 1, 0.25, bpm, 0.82));
       notes.push(makeNoteEvent(38, base + 3, 0.25, bpm, 0.82));
+      if (wantGhosts) {
+        notes.push(makeNoteEvent(38, base + 1.75, 0.12, bpm, 0.3));
+      }
       for (let step = 0; step < 8; step++) {
+        if (isTurnaroundBar && step >= 6) continue;
         notes.push(makeNoteEvent(42, base + step * 0.5, 0.15, bpm, step % 2 === 0 ? 0.58 : 0.38));
       }
     }
+
+    // Automatic 4th/8th-bar turnaround drum fill (crescendo snare/tom pickup into beat 1)
+    if (isTurnaroundBar) {
+      notes.push(makeNoteEvent(38, base + 3.0, 0.2, bpm, 0.72));
+      notes.push(makeNoteEvent(48, base + 3.25, 0.2, bpm, 0.78));
+      notes.push(makeNoteEvent(45, base + 3.5, 0.2, bpm, 0.84));
+      notes.push(makeNoteEvent(38, base + 3.75, 0.2, bpm, 0.92));
+      notes.push(makeNoteEvent(46, base + 3.75, 0.25, bpm, 0.74));
+    }
   }
-  return notes;
+
+  return applyHumanization(notes, {
+    bpm,
+    totalBars,
+    style: s,
+    role: 'drums',
+    swing: grooveOpts.swing,
+    humanize: grooveOpts.humanize,
+    seedOffset: 53,
+  });
 }
 
 export function quantizeTranscribedNotes(rawNotes, totalBars, bpm, keyStr, snapToKey = true) {

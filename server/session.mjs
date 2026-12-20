@@ -1,14 +1,18 @@
 // Shared live DAW session state & tool execution engine for Helium · 3D Composer Studio
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   defaultProgressionForKey,
   generateHarmonyNotes,
   generateBasslineNotes,
   generateArpNotes,
   generateDrumNotes,
+  getGrooveTemplate,
   normalizeVoicingStyle,
   quantizeTranscribedNotes,
 } from './musicTheory.mjs';
+import { findStarterPreset } from './presets.mjs';
 
 const STYLE_PALETTES = {
   disco: 'disco_gold',
@@ -27,6 +31,11 @@ const DEFAULT_FX = {
   delay: 0.2,
   chorus: 0.25,
   drive: 0.08,
+  sidechain: 0.25,
+  eqLow: 0,
+  eqMid: 0,
+  eqHigh: 0,
+  drumKit: 'acoustic_disco',
   attack: 0.015,
   release: 0.22,
   detune: 6,
@@ -44,7 +53,14 @@ export class StudioSession extends EventEmitter {
       window: '4 bars (16 beats)',
       style: 'disco',
       voicing: 'close',
+      swing: 0.16,
+      humanize: 0.35,
+      drumFill: true,
       playing: true,
+      playMode: 'loop', // 'loop' | 'arrangement'
+      activeSection: 'Main',
+      sections: {},
+      arrangement: [],
       progression: [],
       tracks: {},
       visuals: {
@@ -59,22 +75,53 @@ export class StudioSession extends EventEmitter {
         model: 'gemini-helium-low',
         connected: false,
         thinking: false,
+        activeTools: [],
         conversationId: null,
         lastError: null,
       },
     };
     this.streamLog = [];
     this.nextEventId = 1;
+    this.activePromptEventId = null;
     this.maxHistoryDepth = 50;
     this.undoStack = [];
     this.redoStack = [];
     this.takes = new Map();
     this.nextSnapshotId = 1;
     this.nextTakeNumber = 1;
+    this.autoSavePath = null;
+    this.autoSaveTimer = null;
   }
 
   elapsedLabel() {
     return `${((Date.now() - this.startedAt) / 1000).toFixed(2)}s`;
+  }
+
+  setActivePromptEventId(eventId) {
+    this.activePromptEventId = eventId || null;
+  }
+
+  emitAgyStep(step) {
+    if (step?.phase === 'tool_start' && step.toolName) {
+      const curr = Array.isArray(this.state.agyStatus.activeTools)
+        ? this.state.agyStatus.activeTools
+        : [];
+      if (!curr.includes(step.toolName)) {
+        this.state.agyStatus.activeTools = [...curr, step.toolName];
+      }
+    } else if (step?.phase === 'tool_done' && step.toolName) {
+      const curr = Array.isArray(this.state.agyStatus.activeTools)
+        ? this.state.agyStatus.activeTools
+        : [];
+      this.state.agyStatus.activeTools = curr.filter((t) => t !== step.toolName);
+    } else if (step?.phase === 'turn_done') {
+      this.state.agyStatus.activeTools = [];
+    }
+    this.emit('agy_step', {
+      t: this.elapsedLabel(),
+      activeTools: this.state.agyStatus.activeTools || [],
+      ...step,
+    });
   }
 
   captureMusicalState() {
@@ -85,6 +132,13 @@ export class StudioSession extends EventEmitter {
       window: this.state.window,
       style: this.state.style,
       voicing: this.state.voicing,
+      swing: this.state.swing,
+      humanize: this.state.humanize,
+      drumFill: this.state.drumFill,
+      playMode: this.state.playMode,
+      activeSection: this.state.activeSection,
+      sections: this.state.sections,
+      arrangement: this.state.arrangement,
       progression: this.state.progression,
       tracks: this.state.tracks,
       visuals: this.state.visuals,
@@ -148,6 +202,7 @@ export class StudioSession extends EventEmitter {
 
   emitState() {
     this.emit('state', this.getSnapshot());
+    this.scheduleAutoSave();
   }
 
   logStreamEvent(entry) {
@@ -156,6 +211,20 @@ export class StudioSession extends EventEmitter {
       t: entry.t || this.elapsedLabel(),
       ...entry,
     };
+    // Issue #3: Link resolved MCP tool intents onto their parent voice.prompt card
+    if (event.event === 'tool.call' && event.intent && this.activePromptEventId) {
+      const parent = this.streamLog.find((e) => e.id === this.activePromptEventId);
+      if (parent) {
+        if (!parent.intent) {
+          parent.intent = event.intent;
+        } else if (Array.isArray(parent.intent)) {
+          parent.intent = [...parent.intent, event.intent];
+        } else {
+          parent.intent = [parent.intent, event.intent];
+        }
+        this.emit('stream_update', parent);
+      }
+    }
     this.streamLog.push(event);
     if (this.streamLog.length > 150) {
       this.streamLog = this.streamLog.slice(-150);
@@ -193,6 +262,7 @@ export class StudioSession extends EventEmitter {
         role: defaults.role || 'harmony',
         inst: defaults.inst || 'disco_piano',
         muted: false,
+        solo: false,
         gain: defaults.gain ?? 0.75,
         pan: defaults.pan ?? 0,
         midiChannel: defaults.midiChannel ?? ((existingCount % 15) + 1),
@@ -214,10 +284,19 @@ export class StudioSession extends EventEmitter {
     this.state.visuals.coreGlow = Math.min(1.0, 0.4 + count * 0.15);
   }
 
+  grooveOpts() {
+    return {
+      swing: this.state.swing,
+      humanize: this.state.humanize,
+      drumFill: this.state.drumFill,
+    };
+  }
+
   regenerateDerivedTracks() {
     if (this.state.progression.length === 0) {
       this.state.progression = defaultProgressionForKey(this.state.session);
     }
+    const groove = this.grooveOpts();
     for (const track of Object.values(this.state.tracks)) {
       if (track.role === 'harmony') {
         track.notes = generateHarmonyNotes(
@@ -226,6 +305,7 @@ export class StudioSession extends EventEmitter {
           this.state.bpm,
           this.state.style,
           this.state.voicing,
+          groove,
         );
       } else if (track.role === 'bass') {
         track.notes = generateBasslineNotes(
@@ -233,6 +313,7 @@ export class StudioSession extends EventEmitter {
           this.state.bars,
           this.state.bpm,
           this.state.style,
+          groove,
         );
       } else if (track.role === 'arp') {
         track.notes = generateArpNotes(
@@ -241,9 +322,10 @@ export class StudioSession extends EventEmitter {
           this.state.bpm,
           this.state.style,
           track.fx?.octave || 1,
+          groove,
         );
       } else if (track.role === 'drums') {
-        track.notes = generateDrumNotes(this.state.bars, this.state.bpm, this.state.style);
+        track.notes = generateDrumNotes(this.state.bars, this.state.bpm, this.state.style, groove);
       }
     }
   }
@@ -274,6 +356,7 @@ export class StudioSession extends EventEmitter {
       this.state.bpm,
       this.state.style,
       this.state.voicing,
+      this.grooveOpts(),
     );
     this.state.playing = true;
     this.refreshVisualEnergy();
@@ -296,10 +379,15 @@ export class StudioSession extends EventEmitter {
     };
   }
 
-  setStyle({ style = 'disco', includeDrums = true, voicing } = {}) {
+  setStyle({ style = 'disco', includeDrums = true, voicing, swing, humanize, drumFill } = {}) {
     const s = String(style).toLowerCase();
     this.pushHistory(`Set style: ${s}`);
     this.state.style = s;
+    const tpl = getGrooveTemplate(s);
+    this.state.swing = typeof swing === 'number' ? Math.max(0, Math.min(0.75, swing)) : tpl.swing;
+    this.state.humanize = typeof humanize === 'number' ? Math.max(0, Math.min(1, humanize)) : tpl.humanize;
+    if (typeof drumFill === 'boolean') this.state.drumFill = drumFill;
+    else this.state.drumFill = tpl.drumFill;
     if (voicing) this.state.voicing = normalizeVoicingStyle(voicing);
     this.state.visuals.palette = STYLE_PALETTES[s] || 'magenta_cyan';
     if (s === 'disco') {
@@ -324,10 +412,24 @@ export class StudioSession extends EventEmitter {
     this.regenerateDerivedTracks();
     this.state.playing = true;
     this.refreshVisualEnergy();
-    const intent = { action: 'compose.set_style', style: s, bpm: this.state.bpm };
+    const intent = {
+      action: 'compose.set_style',
+      style: s,
+      bpm: this.state.bpm,
+      swing: this.state.swing,
+      humanize: this.state.humanize,
+    };
     this.logStreamEvent({ event: 'tool.call', intent });
     this.emitState();
-    return { ok: true, style: s, bpm: this.state.bpm, palette: this.state.visuals.palette };
+    return {
+      ok: true,
+      style: s,
+      bpm: this.state.bpm,
+      swing: this.state.swing,
+      humanize: this.state.humanize,
+      groove: tpl.name,
+      palette: this.state.visuals.palette,
+    };
   }
 
   setProgression({ chords = [], key, voicing } = {}) {
@@ -395,6 +497,7 @@ export class StudioSession extends EventEmitter {
       this.state.bars,
       this.state.bpm,
       this.state.style,
+      this.grooveOpts(),
     );
     this.state.playing = true;
     this.refreshVisualEnergy();
@@ -426,6 +529,7 @@ export class StudioSession extends EventEmitter {
       this.state.bpm,
       this.state.style,
       octave,
+      this.grooveOpts(),
     );
     this.state.playing = true;
     this.refreshVisualEnergy();
@@ -435,28 +539,38 @@ export class StudioSession extends EventEmitter {
     return { ok: true, track, inst: instrument, noteCount: tr.notes.length };
   }
 
-  generateDrums({ style, track = 'drums' } = {}) {
+  generateDrums({ style, track = 'drums', drumKit, drumFill } = {}) {
     const s = (style || this.state.style || 'disco').toLowerCase();
     this.pushHistory(`Generate drums (${s})`);
+    if (typeof drumFill === 'boolean') this.state.drumFill = drumFill;
     const tr = this.ensureTrack(track, {
       role: 'drums',
       inst: 'disco_drums',
       gain: 0.84,
       midiChannel: 10,
-      fx: { reverb: 0.14, drive: 0.12 },
+      fx: { reverb: 0.14, drive: 0.12, drumKit: drumKit || 'acoustic_disco' },
     });
+    if (drumKit) tr.fx.drumKit = drumKit;
     tr.muted = false;
-    tr.notes = generateDrumNotes(this.state.bars, this.state.bpm, s);
+    tr.notes = generateDrumNotes(this.state.bars, this.state.bpm, s, this.grooveOpts());
     this.state.playing = true;
     this.refreshVisualEnergy();
-    const intent = { action: 'compose.generate_drums', style: s, track };
+    const intent = {
+      action: 'compose.generate_drums',
+      style: s,
+      track,
+      drumKit: tr.fx.drumKit,
+      drumFill: this.state.drumFill,
+    };
     this.logStreamEvent({ event: 'tool.call', intent });
     this.emitState();
-    return { ok: true, track, style: s, noteCount: tr.notes.length };
+    return { ok: true, track, style: s, drumKit: tr.fx.drumKit, noteCount: tr.notes.length };
   }
 
-  setPatch({ track = 'harmony', instrument, gain, muted, pan, voicing, fx = {} } = {}) {
-    const detail = instrument || (typeof muted === 'boolean' ? (muted ? 'mute' : 'unmute') : voicing || 'fx');
+  setPatch({ track = 'harmony', instrument, gain, muted, solo, pan, voicing, drumKit, fx = {} } = {}) {
+    const detail =
+      instrument ||
+      (typeof muted === 'boolean' ? (muted ? 'mute' : 'unmute') : typeof solo === 'boolean' ? (solo ? 'solo' : 'unsolo') : voicing || drumKit || 'fx');
     this.pushHistory(`Patch ${track} (${detail})`);
     let tr = this.state.tracks[track];
     if (!tr) {
@@ -464,14 +578,18 @@ export class StudioSession extends EventEmitter {
       tr = Object.values(this.state.tracks).find((t) => t.role === track) || this.state.tracks.harmony;
     }
     if (!tr) {
-      tr = this.ensureTrack(track, { role: 'harmony', inst: instrument || 'organ' });
+      tr = this.ensureTrack(track, { role: track === 'vocals' ? 'vocals' : 'harmony', inst: instrument || 'organ' });
     }
     if (instrument) tr.inst = instrument;
     if (typeof gain === 'number') tr.gain = Math.max(0, Math.min(1.2, gain));
     if (typeof muted === 'boolean') tr.muted = muted;
+    if (typeof solo === 'boolean') tr.solo = solo;
     if (typeof pan === 'number') tr.pan = Math.max(-1, Math.min(1, pan));
     if (fx && typeof fx === 'object') {
       tr.fx = { ...tr.fx, ...fx };
+    }
+    if (drumKit) {
+      tr.fx.drumKit = drumKit;
     }
     if (voicing) {
       this.state.voicing = normalizeVoicingStyle(voicing);
@@ -485,6 +603,7 @@ export class StudioSession extends EventEmitter {
           this.state.bpm,
           this.state.style,
           this.state.voicing,
+          this.grooveOpts(),
         );
       }
     }
@@ -494,7 +613,9 @@ export class StudioSession extends EventEmitter {
       track: tr.name,
       inst: tr.inst,
       ...(voicing ? { voicing: this.state.voicing } : {}),
+      ...(drumKit ? { drumKit } : {}),
       ...(typeof muted === 'boolean' ? { muted } : {}),
+      ...(typeof solo === 'boolean' ? { solo } : {}),
       ...(Object.keys(fx || {}).length > 0 ? { fx } : {}),
     };
     this.logStreamEvent({ event: 'tool.call', intent });
@@ -505,6 +626,7 @@ export class StudioSession extends EventEmitter {
       inst: tr.inst,
       gain: tr.gain,
       muted: tr.muted,
+      solo: Boolean(tr.solo),
       voicing: this.state.voicing,
       fx: tr.fx,
     };
@@ -553,11 +675,14 @@ export class StudioSession extends EventEmitter {
     return { ok: true, track, inst: instrument, noteCount: quantized.length, notes: quantized };
   }
 
-  sessionControl({ bpm, key, bars, playing, clearTrack, clearAll, visuals } = {}) {
+  sessionControl({ bpm, key, bars, playing, swing, humanize, drumFill, clearTrack, clearAll, visuals } = {}) {
     const hasMusicalChange = Boolean(
       (typeof bpm === 'number' && bpm >= 50 && bpm <= 200) ||
       (typeof key === 'string' && key.trim()) ||
       (typeof bars === 'number' && bars >= 1 && bars <= 16) ||
+      typeof swing === 'number' ||
+      typeof humanize === 'number' ||
+      typeof drumFill === 'boolean' ||
       clearAll ||
       (clearTrack && this.state.tracks[clearTrack]) ||
       (visuals && typeof visuals === 'object' && Object.keys(visuals).length > 0),
@@ -571,9 +696,15 @@ export class StudioSession extends EventEmitter {
             ? `Set tempo: ${Math.round(bpm)} BPM`
             : key
               ? `Set key: ${key.trim()}`
-              : bars
-                ? `Set length: ${Math.round(bars)} bars`
-                : 'Update visuals';
+              : typeof swing === 'number'
+                ? `Set swing: ${Math.round(swing * 100)}%`
+                : typeof humanize === 'number'
+                  ? `Set humanize: ${Math.round(humanize * 100)}%`
+                  : typeof drumFill === 'boolean'
+                    ? `Drum fills: ${drumFill ? 'on' : 'off'}`
+                    : bars
+                      ? `Set length: ${Math.round(bars)} bars`
+                      : 'Update visuals';
       this.pushHistory(label);
     }
 
@@ -587,19 +718,35 @@ export class StudioSession extends EventEmitter {
       this.state.bars = Math.round(bars);
       this.state.window = `${this.state.bars} bars (${this.state.bars * 4} beats)`;
     }
+    if (typeof swing === 'number') {
+      this.state.swing = Math.max(0, Math.min(0.75, swing));
+    }
+    if (typeof humanize === 'number') {
+      this.state.humanize = Math.max(0, Math.min(1, humanize));
+    }
+    if (typeof drumFill === 'boolean') {
+      this.state.drumFill = drumFill;
+    }
     if (typeof playing === 'boolean') {
       this.state.playing = playing;
     }
     if (clearAll) {
       this.state.tracks = {};
       this.state.progression = [];
+      this.state.sections = {};
+      this.state.arrangement = [];
+      this.state.playMode = 'loop';
+      this.state.activeSection = 'Main';
     } else if (clearTrack && this.state.tracks[clearTrack]) {
       delete this.state.tracks[clearTrack];
     }
     if (visuals && typeof visuals === 'object') {
       this.state.visuals = { ...this.state.visuals, ...visuals };
     }
-    if ((bpm || key || bars) && Object.keys(this.state.tracks).length > 0) {
+    if (
+      (bpm || key || bars || typeof swing === 'number' || typeof humanize === 'number' || typeof drumFill === 'boolean') &&
+      Object.keys(this.state.tracks).length > 0
+    ) {
       this.regenerateDerivedTracks();
     }
     this.refreshVisualEnergy();
@@ -607,6 +754,9 @@ export class StudioSession extends EventEmitter {
       action: 'session.control',
       ...(bpm ? { bpm: this.state.bpm } : {}),
       ...(key ? { key: this.state.session } : {}),
+      ...(typeof swing === 'number' ? { swing: this.state.swing } : {}),
+      ...(typeof humanize === 'number' ? { humanize: this.state.humanize } : {}),
+      ...(typeof drumFill === 'boolean' ? { drumFill: this.state.drumFill } : {}),
       ...(typeof playing === 'boolean' ? { playing } : {}),
       ...(clearTrack ? { clearTrack } : {}),
       ...(clearAll ? { clearAll: true } : {}),
@@ -618,6 +768,9 @@ export class StudioSession extends EventEmitter {
       ok: true,
       session: this.state.session,
       bpm: this.state.bpm,
+      swing: this.state.swing,
+      humanize: this.state.humanize,
+      drumFill: this.state.drumFill,
       window: this.state.window,
       playing: this.state.playing,
       tracks: Object.keys(this.state.tracks),
@@ -792,5 +945,543 @@ export class StudioSession extends EventEmitter {
       tracks: Object.keys(this.state.tracks),
       ...this.getHistorySummary(),
     };
+  }
+
+  // === MULTI-SECTION SONG ARRANGEMENT (#6) ===
+
+  _findSectionKey(name) {
+    const q = String(name || '').trim().toLowerCase();
+    if (!q) return null;
+    for (const key of Object.keys(this.state.sections)) {
+      if (key.toLowerCase() === q) return key;
+    }
+    for (const key of Object.keys(this.state.sections)) {
+      if (key.toLowerCase().includes(q) || q.includes(key.toLowerCase())) return key;
+    }
+    return null;
+  }
+
+  _applySectionToLiveState(section) {
+    this.state.activeSection = section.name;
+    this.state.bars = section.bars;
+    this.state.window = `${section.bars} bars (${section.bars * 4} beats)`;
+    if (section.style) this.state.style = section.style;
+    if (section.voicing) this.state.voicing = section.voicing;
+    if (typeof section.swing === 'number') this.state.swing = section.swing;
+    if (typeof section.drumFill === 'boolean') this.state.drumFill = section.drumFill;
+    if (Array.isArray(section.progression) && section.progression.length > 0) {
+      this.state.progression = structuredClone(section.progression);
+    }
+    if (section.visualPalette) {
+      this.state.visuals.palette = section.visualPalette;
+    }
+    if (typeof section.energy === 'number') {
+      this.state.visuals.intensity = Math.max(0.2, Math.min(1, section.energy));
+    }
+
+    const mutedSet = new Set((section.mutedTracks || []).map((t) => String(t).toLowerCase()));
+    const activeSet =
+      Array.isArray(section.activeTracks) && section.activeTracks.length > 0
+        ? new Set(section.activeTracks.map((t) => String(t).toLowerCase()))
+        : null;
+
+    for (const tr of Object.values(this.state.tracks)) {
+      const nameLow = tr.name.toLowerCase();
+      const roleLow = (tr.role || '').toLowerCase();
+      if (mutedSet.has(nameLow) || mutedSet.has(roleLow)) {
+        tr.muted = true;
+      } else if (activeSet) {
+        tr.muted = !(activeSet.has(nameLow) || activeSet.has(roleLow));
+      } else {
+        tr.muted = false;
+      }
+    }
+
+    this.regenerateDerivedTracks();
+    this.refreshVisualEnergy();
+  }
+
+  createSection({
+    name = 'Verse',
+    bars,
+    progression,
+    style,
+    voicing,
+    swing,
+    mutedTracks,
+    activeTracks,
+    visualPalette,
+    energy,
+    drumFill,
+    copyFrom,
+    switchTo = true,
+  } = {}) {
+    const cleanName = String(name || 'Section').trim();
+    this.pushHistory(`Create section: ${cleanName}`);
+
+    // Snapshot current live state into initial "Main" section if this is the first section created
+    if (Object.keys(this.state.sections).length === 0 && Object.keys(this.state.tracks).length > 0) {
+      const initName = this.state.activeSection || 'Main';
+      if (initName.toLowerCase() !== cleanName.toLowerCase()) {
+        this.state.sections[initName] = {
+          name: initName,
+          bars: this.state.bars,
+          progression: structuredClone(
+            this.state.progression.length > 0
+              ? this.state.progression
+              : defaultProgressionForKey(this.state.session),
+          ),
+          style: this.state.style,
+          voicing: this.state.voicing,
+          swing: this.state.swing,
+          drumFill: this.state.drumFill,
+          mutedTracks: Object.values(this.state.tracks)
+            .filter((t) => t.muted)
+            .map((t) => t.name),
+          activeTracks: [],
+          visualPalette: this.state.visuals.palette,
+          energy: this.state.visuals.intensity,
+        };
+        if (!this.state.arrangement.includes(initName)) {
+          this.state.arrangement.push(initName);
+        }
+      }
+    }
+
+    const baseKey = copyFrom ? this._findSectionKey(copyFrom) : null;
+    const baseSec = baseKey ? this.state.sections[baseKey] : null;
+
+    let normalizedProg = null;
+    if (Array.isArray(progression) && progression.length > 0) {
+      normalizedProg = progression.map((entry) =>
+        typeof entry === 'string'
+          ? { chord: entry.trim(), bars: 1 }
+          : { chord: String(entry.chord || 'Dm7').trim(), bars: Number(entry.bars) || 1 },
+      );
+    }
+
+    const secBars = Math.max(
+      1,
+      Math.min(16, Math.round(Number(bars) || baseSec?.bars || this.state.bars || 4)),
+    );
+    const section = {
+      name: cleanName,
+      bars: secBars,
+      progression: structuredClone(
+        normalizedProg ||
+          baseSec?.progression ||
+          (this.state.progression.length > 0
+            ? this.state.progression
+            : defaultProgressionForKey(this.state.session)),
+      ),
+      style: style ? String(style).toLowerCase() : baseSec?.style || this.state.style,
+      voicing: voicing ? normalizeVoicingStyle(voicing) : baseSec?.voicing || this.state.voicing,
+      swing: typeof swing === 'number' ? Math.max(0, Math.min(0.75, swing)) : baseSec?.swing ?? this.state.swing,
+      drumFill: typeof drumFill === 'boolean' ? drumFill : baseSec?.drumFill ?? this.state.drumFill,
+      mutedTracks: Array.isArray(mutedTracks) ? [...mutedTracks] : structuredClone(baseSec?.mutedTracks || []),
+      activeTracks: Array.isArray(activeTracks) ? [...activeTracks] : structuredClone(baseSec?.activeTracks || []),
+      visualPalette: visualPalette || baseSec?.visualPalette || this.state.visuals.palette,
+      energy: typeof energy === 'number' ? energy : baseSec?.energy ?? this.state.visuals.intensity,
+    };
+
+    this.state.sections[cleanName] = section;
+    if (!this.state.arrangement.includes(cleanName)) {
+      this.state.arrangement.push(cleanName);
+    }
+
+    if (switchTo) {
+      this._applySectionToLiveState(section);
+    }
+
+    const intent = {
+      action: 'compose.create_section',
+      name: cleanName,
+      bars: secBars,
+      mutedTracks: section.mutedTracks,
+      arrangement: this.state.arrangement,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return {
+      ok: true,
+      section,
+      arrangement: this.state.arrangement,
+      activeSection: this.state.activeSection,
+      playMode: this.state.playMode,
+    };
+  }
+
+  setArrangement({ sequence = [], playMode } = {}) {
+    this.pushHistory('Set arrangement');
+    const resolved = [];
+    for (const item of sequence || []) {
+      const key = this._findSectionKey(item);
+      if (key) {
+        resolved.push(key);
+      } else if (typeof item === 'string' && item.trim()) {
+        // Auto-create placeholder section from current state if named in arrangement
+        const clean = item.trim();
+        this.state.sections[clean] = {
+          name: clean,
+          bars: this.state.bars,
+          progression: structuredClone(
+            this.state.progression.length > 0
+              ? this.state.progression
+              : defaultProgressionForKey(this.state.session),
+          ),
+          style: this.state.style,
+          voicing: this.state.voicing,
+          swing: this.state.swing,
+          drumFill: this.state.drumFill,
+          mutedTracks: [],
+          activeTracks: [],
+          visualPalette: this.state.visuals.palette,
+          energy: this.state.visuals.intensity,
+        };
+        resolved.push(clean);
+      }
+    }
+
+    if (resolved.length > 0) {
+      this.state.arrangement = resolved;
+    }
+    if (playMode === 'arrangement' || playMode === 'loop') {
+      this.state.playMode = playMode;
+    } else if (resolved.length > 1) {
+      this.state.playMode = 'arrangement';
+    }
+
+    if (this.state.arrangement.length > 0 && !this.state.sections[this.state.activeSection]) {
+      this._applySectionToLiveState(this.state.sections[this.state.arrangement[0]]);
+    }
+
+    const intent = {
+      action: 'compose.set_arrangement',
+      arrangement: this.state.arrangement,
+      playMode: this.state.playMode,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return {
+      ok: true,
+      arrangement: this.state.arrangement,
+      playMode: this.state.playMode,
+      activeSection: this.state.activeSection,
+    };
+  }
+
+  switchSection({ name, playMode, recordHistory = true } = {}) {
+    if (playMode === 'loop' || playMode === 'arrangement') {
+      this.state.playMode = playMode;
+    }
+    const key = name ? this._findSectionKey(name) : null;
+    if (!key) {
+      if (playMode) {
+        this.emitState();
+        return {
+          ok: true,
+          activeSection: this.state.activeSection,
+          playMode: this.state.playMode,
+          arrangement: this.state.arrangement,
+        };
+      }
+      return {
+        ok: false,
+        error: `No section matching "${name || ''}".`,
+        sections: Object.keys(this.state.sections),
+      };
+    }
+
+    if (recordHistory) {
+      this.pushHistory(`Switch section: ${key}`);
+    }
+    const section = this.state.sections[key];
+    this._applySectionToLiveState(section);
+
+    if (recordHistory) {
+      const intent = {
+        action: 'compose.switch_section',
+        name: key,
+        playMode: this.state.playMode,
+      };
+      this.logStreamEvent({ event: 'tool.call', intent });
+    }
+    this.emitState();
+    return {
+      ok: true,
+      activeSection: key,
+      playMode: this.state.playMode,
+      bars: this.state.bars,
+      arrangement: this.state.arrangement,
+    };
+  }
+
+  // === LIVE VOCAL AUDIO TRACK REGISTRATION (#10) ===
+
+  registerVocalTake({ bars, latencyCompMs = 45, name = 'Vocal Take' } = {}) {
+    this.pushHistory('Record vocal take');
+    const tr = this.ensureTrack('vocals', {
+      role: 'vocals',
+      inst: 'vocal_audio',
+      gain: 0.9,
+      pan: 0,
+      midiChannel: 5,
+      fx: {
+        filterCutoff: 12000,
+        reverb: 0.42,
+        delay: 0.24,
+        chorus: 0.22,
+        drive: 0.06,
+        sidechain: 0.1,
+        eqLow: -2,
+        eqMid: 1.5,
+        eqHigh: 2,
+      },
+    });
+    tr.muted = false;
+    tr.vocalMeta = {
+      name,
+      bars: Math.max(1, Math.min(16, Number(bars) || this.state.bars)),
+      latencyCompMs: Number(latencyCompMs) || 0,
+      recordedAt: Date.now(),
+    };
+    this.refreshVisualEnergy();
+    const intent = {
+      action: 'vocals.record_take',
+      track: 'vocals',
+      bars: tr.vocalMeta.bars,
+      latencyCompMs: tr.vocalMeta.latencyCompMs,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return { ok: true, track: 'vocals', vocalMeta: tr.vocalMeta };
+  }
+
+  // === QUICK PIANO ROLL NOTE EDITING (#13) ===
+
+  editTrackNotes({ track, notes } = {}) {
+    const tr = this.state.tracks[track];
+    if (!tr) {
+      return { ok: false, error: `Track "${track}" not found.` };
+    }
+    if (!Array.isArray(notes)) {
+      return { ok: false, error: 'notes must be an array.' };
+    }
+    this.pushHistory(`Edit notes: ${track}`);
+    tr.notes = notes.map((n) => ({
+      ...n,
+      midi: Math.max(0, Math.min(127, Math.round(Number(n.midi) || 60))),
+      startBeat: Math.max(0, Number(n.startBeat) || 0),
+      durationBeats: Math.max(0.125, Number(n.durationBeats) || 0.25),
+      velocity: Math.max(0.05, Math.min(1, Number(n.velocity) || 0.8)),
+    }));
+    this.refreshVisualEnergy();
+    const intent = {
+      action: 'compose.edit_notes',
+      track: tr.name,
+      noteCount: tr.notes.length,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return { ok: true, track: tr.name, noteCount: tr.notes.length };
+  }
+
+  // === TRACK EXPORT TRIGGER (#11) ===
+
+  requestExport({ format = 'all', loops = 1 } = {}) {
+    const fmt = String(format || 'all').toLowerCase();
+    const payload = {
+      format: ['midi', 'wav', 'stems', 'all'].includes(fmt) ? fmt : 'all',
+      loops: Math.max(1, Math.min(8, Math.round(Number(loops) || 1))),
+      midiUrl: `/api/export/midi?loops=${Math.max(1, Math.min(8, Math.round(Number(loops) || 1)))}`,
+    };
+    this.emit('export_request', payload);
+    const intent = { action: 'session.export', format: payload.format, loops: payload.loops };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    return { ok: true, ...payload };
+  }
+
+  // === AUTO-SAVE, PORTABLE .helium.json & STARTER PRESETS (#14) ===
+
+  exportProjectJson() {
+    return {
+      format: 'helium-studio-project',
+      version: 1,
+      savedAt: new Date().toISOString(),
+      musicalState: this.captureMusicalState(),
+      takes: Array.from(this.takes.values()).map((t) => ({
+        name: t.name,
+        description: t.description,
+        savedAt: t.savedAt,
+        t: t.t,
+        summary: t.summary,
+        state: structuredClone(t.state),
+      })),
+    };
+  }
+
+  importProjectJson(payload, { recordHistory = true, silent = false } = {}) {
+    if (!payload || typeof payload !== 'object' || !payload.musicalState) {
+      return { ok: false, error: 'Invalid .helium.json project file.' };
+    }
+    if (recordHistory) {
+      this.pushHistory('Load project (.helium.json)');
+    }
+    const ms = payload.musicalState;
+    this.applyMusicalState({
+      session: ms.session || 'D minor',
+      bpm: Number(ms.bpm) || 122,
+      bars: Number(ms.bars) || 4,
+      window: ms.window || `${Number(ms.bars) || 4} bars (${(Number(ms.bars) || 4) * 4} beats)`,
+      style: ms.style || 'disco',
+      voicing: normalizeVoicingStyle(ms.voicing || 'close'),
+      swing: typeof ms.swing === 'number' ? ms.swing : getGrooveTemplate(ms.style || 'disco').swing,
+      humanize: typeof ms.humanize === 'number' ? ms.humanize : getGrooveTemplate(ms.style || 'disco').humanize,
+      drumFill: typeof ms.drumFill === 'boolean' ? ms.drumFill : true,
+      playMode: ms.playMode === 'arrangement' ? 'arrangement' : 'loop',
+      activeSection: ms.activeSection || 'Main',
+      sections: ms.sections && typeof ms.sections === 'object' ? ms.sections : {},
+      arrangement: Array.isArray(ms.arrangement) ? ms.arrangement : [],
+      progression: Array.isArray(ms.progression) ? ms.progression : [],
+      tracks: ms.tracks && typeof ms.tracks === 'object' ? ms.tracks : {},
+      visuals: {
+        ...this.state.visuals,
+        ...(ms.visuals && typeof ms.visuals === 'object' ? ms.visuals : {}),
+      },
+    });
+
+    if (Array.isArray(payload.takes)) {
+      this.takes.clear();
+      for (const t of payload.takes) {
+        if (t?.name && t?.state) {
+          this.takes.set(t.name.toLowerCase(), structuredClone(t));
+        }
+      }
+    }
+
+    this.refreshVisualEnergy();
+    if (!silent) {
+      this.logStreamEvent({
+        event: 'tool.call',
+        intent: {
+          action: 'session.import_project',
+          session: this.state.session,
+          bpm: this.state.bpm,
+          tracks: Object.keys(this.state.tracks),
+        },
+      });
+    }
+    this.emitState();
+    return {
+      ok: true,
+      session: this.state.session,
+      bpm: this.state.bpm,
+      style: this.state.style,
+      tracks: Object.keys(this.state.tracks),
+    };
+  }
+
+  loadPreset(idOrName) {
+    const preset = findStarterPreset(idOrName);
+    if (!preset) {
+      return { ok: false, error: `Starter preset "${idOrName || ''}" not found.` };
+    }
+    this.pushHistory(`Load preset: ${preset.name}`);
+    this.state.session = preset.key;
+    this.state.bpm = preset.bpm;
+    this.state.bars = preset.bars;
+    this.state.window = `${preset.bars} bars (${preset.bars * 4} beats)`;
+    this.state.style = preset.style;
+    this.state.voicing = normalizeVoicingStyle(preset.voicing);
+    this.state.swing = preset.swing;
+    this.state.humanize = preset.humanize;
+    this.state.drumFill = preset.drumFill;
+    this.state.progression = structuredClone(preset.progression);
+    this.state.sections = {};
+    this.state.arrangement = [];
+    this.state.playMode = 'loop';
+    this.state.activeSection = 'Main';
+    this.state.tracks = {};
+    this.state.visuals = { ...this.state.visuals, ...preset.visuals };
+
+    let ch = 1;
+    for (const [name, def] of Object.entries(preset.tracks)) {
+      const midiCh = def.role === 'drums' ? 10 : ch++;
+      this.ensureTrack(name, {
+        role: def.role,
+        inst: def.inst,
+        gain: def.gain,
+        pan: def.pan ?? 0,
+        midiChannel: midiCh,
+        fx: def.fx || {},
+      });
+    }
+    this.regenerateDerivedTracks();
+    this.state.playing = true;
+    this.refreshVisualEnergy();
+
+    const intent = {
+      action: 'session.load_preset',
+      preset: preset.id,
+      name: preset.name,
+      bpm: preset.bpm,
+      style: preset.style,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return {
+      ok: true,
+      preset: preset.id,
+      name: preset.name,
+      session: this.state.session,
+      bpm: this.state.bpm,
+      tracks: Object.keys(this.state.tracks),
+    };
+  }
+
+  enableAutoSave(filePath) {
+    this.autoSavePath = filePath;
+    if (filePath) {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    }
+  }
+
+  scheduleAutoSave() {
+    if (!this.autoSavePath) return;
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = setTimeout(() => {
+      this.saveAutoSaveNow();
+    }, 350);
+  }
+
+  saveAutoSaveNow() {
+    if (!this.autoSavePath) return false;
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+    try {
+      fs.mkdirSync(path.dirname(this.autoSavePath), { recursive: true });
+      const data = JSON.stringify(this.exportProjectJson(), null, 2);
+      const tmp = `${this.autoSavePath}.tmp`;
+      fs.writeFileSync(tmp, data, 'utf8');
+      fs.renameSync(tmp, this.autoSavePath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  restoreAutoSave(filePath) {
+    const target = filePath || this.autoSavePath;
+    if (!target || !fs.existsSync(target)) return false;
+    try {
+      const raw = fs.readFileSync(target, 'utf8');
+      const parsed = JSON.parse(raw);
+      const res = this.importProjectJson(parsed, { recordHistory: false, silent: true });
+      return Boolean(res.ok);
+    } catch {
+      return false;
+    }
   }
 }
