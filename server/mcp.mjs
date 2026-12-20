@@ -279,6 +279,71 @@ export const DAW_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'session_undo',
+    description:
+      'Undo one or more recent musical mutations (track generation, chord progression, style, patch, or tempo changes) without stopping playback.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'number',
+          description: 'Number of undo steps to go back (default: 1).',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'session_redo',
+    description:
+      'Redo one or more previously undone musical mutations without stopping playback.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'number',
+          description: 'Number of redo steps to re-apply (default: 1).',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'session_save_take',
+    description:
+      'Save a named bookmark snapshot of the current musical session (e.g. "Take 1", "Organ Version") so you can jump back to it anytime.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Take name (e.g. "Take 1", "Organ Version"). Auto-numbered if omitted.',
+        },
+        description: {
+          type: 'string',
+          description: 'Optional short note about this take.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'session_restore_take',
+    description:
+      'Restore a previously saved named take snapshot without stopping playback (supports partial/fuzzy names like "organ version").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Name (or partial phrase) of the saved take to restore.',
+        },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export function executeDawTool(session, name, args = {}) {
@@ -293,6 +358,7 @@ export function executeDawTool(session, name, args = {}) {
         playing: session.state.playing,
         progression: session.state.progression,
         visuals: session.state.visuals,
+        history: session.getHistorySummary(),
         tracks: Object.fromEntries(
           Object.entries(session.state.tracks).map(([k, t]) => [
             k,
@@ -325,6 +391,14 @@ export function executeDawTool(session, name, args = {}) {
       return session.transcribeVocalMelody(args);
     case 'session_control':
       return session.sessionControl(args);
+    case 'session_undo':
+      return session.undo(args);
+    case 'session_redo':
+      return session.redo(args);
+    case 'session_save_take':
+      return session.saveTake(args);
+    case 'session_restore_take':
+      return session.restoreTake(args);
     default:
       throw new Error(`Unknown DAW tool: ${name}`);
   }

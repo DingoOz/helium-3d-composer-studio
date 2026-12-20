@@ -12,6 +12,10 @@ const jsonPanel = document.getElementById('json-panel');
 const streamClock = document.getElementById('stream-clock');
 const tracksRail = document.getElementById('tracks-rail');
 const btnPlay = document.getElementById('btn-play');
+const btnUndo = document.getElementById('btn-undo');
+const btnRedo = document.getElementById('btn-redo');
+const btnSaveTake = document.getElementById('btn-save-take');
+const takesSelect = document.getElementById('takes-select');
 const btnJson = document.getElementById('btn-json');
 const btnProject = document.getElementById('btn-project');
 const btnSetup = document.getElementById('btn-setup');
@@ -114,6 +118,7 @@ function connectWs() {
       audio.updateState(state);
       visualizer.updateVisualState(state.visuals);
       renderSessionHeader();
+      renderHistoryControls();
       renderTracks();
       renderStreamLog(state.streamLog || []);
       updateStatusPill();
@@ -176,9 +181,41 @@ function renderSessionHeader() {
     bpm: state.bpm,
     window: state.window,
     style: state.style,
+    voicing: state.voicing || 'close',
     chords,
   };
   sessionMeta.innerHTML = formatJsonHtml(headerObj);
+}
+
+function renderHistoryControls() {
+  const hist = state?.history || {};
+  const canUndo = Boolean(hist.canUndo);
+  const canRedo = Boolean(hist.canRedo);
+  const takes = Array.isArray(hist.takes) ? hist.takes : [];
+
+  btnUndo.disabled = !canUndo;
+  btnUndo.title = hist.lastUndoLabel
+    ? `Undo: ${hist.lastUndoLabel} (Ctrl+Z)`
+    : 'Nothing to undo (Ctrl+Z)';
+
+  btnRedo.disabled = !canRedo;
+  btnRedo.title = hist.lastRedoLabel
+    ? `Redo: ${hist.lastRedoLabel} (Ctrl+Shift+Z)`
+    : 'Nothing to redo (Ctrl+Shift+Z)';
+
+  takesSelect.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = takes.length > 0 ? `Takes (${takes.length})` : 'Takes (0)';
+  takesSelect.appendChild(placeholder);
+
+  for (const take of takes) {
+    const opt = document.createElement('option');
+    opt.value = take.name;
+    opt.textContent = `${take.name} — ${take.summary}`;
+    takesSelect.appendChild(opt);
+  }
+  takesSelect.disabled = takes.length === 0;
 }
 
 function createLogCard(entry) {
@@ -399,6 +436,39 @@ btnPlay.addEventListener('click', async () => {
   });
 });
 
+btnUndo.addEventListener('click', async () => {
+  if (btnUndo.disabled) return;
+  await ensureAudioUnlocked();
+  sendWs({ type: 'direct_tool', tool: 'session_undo', args: { steps: 1 } });
+});
+
+btnRedo.addEventListener('click', async () => {
+  if (btnRedo.disabled) return;
+  await ensureAudioUnlocked();
+  sendWs({ type: 'direct_tool', tool: 'session_redo', args: { steps: 1 } });
+});
+
+btnSaveTake.addEventListener('click', async () => {
+  await ensureAudioUnlocked();
+  const nextNum = (state?.history?.takes?.length || 0) + 1;
+  const suggested = `Take ${nextNum}`;
+  const name = window.prompt('Name this take (e.g. "Organ Version", "Take 1"):', suggested);
+  if (name === null) return;
+  sendWs({
+    type: 'direct_tool',
+    tool: 'session_save_take',
+    args: { name: name.trim() || suggested },
+  });
+});
+
+takesSelect.addEventListener('change', async () => {
+  const name = takesSelect.value;
+  if (!name) return;
+  await ensureAudioUnlocked();
+  sendWs({ type: 'direct_tool', tool: 'session_restore_take', args: { name } });
+  takesSelect.value = '';
+});
+
 btnJson.addEventListener('click', () => {
   jsonPanel.classList.toggle('hidden');
   btnJson.classList.toggle('active', !jsonPanel.classList.contains('hidden'));
@@ -530,6 +600,23 @@ window.addEventListener('keydown', async (e) => {
     if (e.key === 'Escape' && !setupModal.classList.contains('hidden')) {
       closeSetupModal();
     }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) {
+      btnRedo.click();
+    } else {
+      btnUndo.click();
+    }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    btnRedo.click();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) {
     return;
   }
   if (e.code === 'Space') {

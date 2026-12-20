@@ -65,16 +65,83 @@ export class StudioSession extends EventEmitter {
     };
     this.streamLog = [];
     this.nextEventId = 1;
+    this.maxHistoryDepth = 50;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.takes = new Map();
+    this.nextSnapshotId = 1;
+    this.nextTakeNumber = 1;
   }
 
   elapsedLabel() {
     return `${((Date.now() - this.startedAt) / 1000).toFixed(2)}s`;
   }
 
+  captureMusicalState() {
+    return structuredClone({
+      session: this.state.session,
+      bpm: this.state.bpm,
+      bars: this.state.bars,
+      window: this.state.window,
+      style: this.state.style,
+      voicing: this.state.voicing,
+      progression: this.state.progression,
+      tracks: this.state.tracks,
+      visuals: this.state.visuals,
+    });
+  }
+
+  applyMusicalState(musicalSnapshot) {
+    const restored = structuredClone(musicalSnapshot);
+    const keepPlaying = this.state.playing;
+    this.state = {
+      ...this.state,
+      ...restored,
+      playing: keepPlaying,
+    };
+  }
+
+  pushHistory(label) {
+    this.undoStack.push({
+      id: this.nextSnapshotId++,
+      label: String(label || 'Session change'),
+      timestamp: Date.now(),
+      t: this.elapsedLabel(),
+      state: this.captureMusicalState(),
+    });
+    if (this.undoStack.length > this.maxHistoryDepth) {
+      this.undoStack.shift();
+    }
+    this.redoStack = [];
+  }
+
+  listTakes() {
+    return Array.from(this.takes.values()).map((take) => ({
+      name: take.name,
+      description: take.description,
+      savedAt: take.savedAt,
+      t: take.t,
+      summary: take.summary,
+    }));
+  }
+
+  getHistorySummary() {
+    return {
+      canUndo: this.undoStack.length > 0,
+      canRedo: this.redoStack.length > 0,
+      undoCount: this.undoStack.length,
+      redoCount: this.redoStack.length,
+      lastUndoLabel: this.undoStack[this.undoStack.length - 1]?.label || null,
+      lastRedoLabel: this.redoStack[this.redoStack.length - 1]?.label || null,
+      takes: this.listTakes(),
+    };
+  }
+
   getSnapshot() {
     return {
       ...this.state,
       elapsed: this.elapsedLabel(),
+      history: this.getHistorySummary(),
       streamLog: this.streamLog.slice(-60),
     };
   }
@@ -184,6 +251,7 @@ export class StudioSession extends EventEmitter {
   // === DAW TOOL IMPLEMENTATIONS ===
 
   generateHarmony({ instrument = 'disco_piano', track = 'harmony', style, voicing } = {}) {
+    this.pushHistory(`Generate harmony (${instrument})`);
     if (style) this.state.style = style.toLowerCase();
     if (voicing) this.state.voicing = normalizeVoicingStyle(voicing);
     if (this.state.progression.length === 0) {
@@ -230,6 +298,7 @@ export class StudioSession extends EventEmitter {
 
   setStyle({ style = 'disco', includeDrums = true, voicing } = {}) {
     const s = String(style).toLowerCase();
+    this.pushHistory(`Set style: ${s}`);
     this.state.style = s;
     if (voicing) this.state.voicing = normalizeVoicingStyle(voicing);
     this.state.visuals.palette = STYLE_PALETTES[s] || 'magenta_cyan';
@@ -262,6 +331,12 @@ export class StudioSession extends EventEmitter {
   }
 
   setProgression({ chords = [], key, voicing } = {}) {
+    const preview = (chords || [])
+      .map((c) => (typeof c === 'string' ? c.trim() : c?.chord))
+      .filter(Boolean)
+      .slice(0, 4)
+      .join(' → ');
+    this.pushHistory(preview ? `Set progression: ${preview}` : 'Set progression');
     if (key) this.state.session = key;
     if (voicing) this.state.voicing = normalizeVoicingStyle(voicing);
     const normalized = [];
@@ -301,6 +376,7 @@ export class StudioSession extends EventEmitter {
   }
 
   generateBassline({ instrument = 'disco_bass', track = 'bass', style } = {}) {
+    this.pushHistory(`Generate bassline (${instrument})`);
     if (style) this.state.style = style.toLowerCase();
     if (this.state.progression.length === 0) {
       this.state.progression = defaultProgressionForKey(this.state.session);
@@ -329,6 +405,7 @@ export class StudioSession extends EventEmitter {
   }
 
   generateArp({ instrument = 'sparkle_arp', track = 'arp', octave = 1 } = {}) {
+    this.pushHistory(`Generate arp (${instrument})`);
     if (this.state.progression.length === 0) {
       this.state.progression = defaultProgressionForKey(this.state.session);
     }
@@ -360,6 +437,7 @@ export class StudioSession extends EventEmitter {
 
   generateDrums({ style, track = 'drums' } = {}) {
     const s = (style || this.state.style || 'disco').toLowerCase();
+    this.pushHistory(`Generate drums (${s})`);
     const tr = this.ensureTrack(track, {
       role: 'drums',
       inst: 'disco_drums',
@@ -378,6 +456,8 @@ export class StudioSession extends EventEmitter {
   }
 
   setPatch({ track = 'harmony', instrument, gain, muted, pan, voicing, fx = {} } = {}) {
+    const detail = instrument || (typeof muted === 'boolean' ? (muted ? 'mute' : 'unmute') : voicing || 'fx');
+    this.pushHistory(`Patch ${track} (${detail})`);
     let tr = this.state.tracks[track];
     if (!tr) {
       // Try matching by role or fallback to harmony
@@ -436,6 +516,7 @@ export class StudioSession extends EventEmitter {
     instrument = 'lead_synth',
     snapToKey = true,
   } = {}) {
+    this.pushHistory(`Transcribe melody (${track})`);
     const quantized = quantizeTranscribedNotes(
       notes,
       this.state.bars,
@@ -473,6 +554,29 @@ export class StudioSession extends EventEmitter {
   }
 
   sessionControl({ bpm, key, bars, playing, clearTrack, clearAll, visuals } = {}) {
+    const hasMusicalChange = Boolean(
+      (typeof bpm === 'number' && bpm >= 50 && bpm <= 200) ||
+      (typeof key === 'string' && key.trim()) ||
+      (typeof bars === 'number' && bars >= 1 && bars <= 16) ||
+      clearAll ||
+      (clearTrack && this.state.tracks[clearTrack]) ||
+      (visuals && typeof visuals === 'object' && Object.keys(visuals).length > 0),
+    );
+    if (hasMusicalChange) {
+      const label = clearAll
+        ? 'Clear session'
+        : clearTrack
+          ? `Clear track: ${clearTrack}`
+          : bpm
+            ? `Set tempo: ${Math.round(bpm)} BPM`
+            : key
+              ? `Set key: ${key.trim()}`
+              : bars
+                ? `Set length: ${Math.round(bars)} bars`
+                : 'Update visuals';
+      this.pushHistory(label);
+    }
+
     if (typeof bpm === 'number' && bpm >= 50 && bpm <= 200) {
       this.state.bpm = Math.round(bpm);
     }
@@ -517,6 +621,176 @@ export class StudioSession extends EventEmitter {
       window: this.state.window,
       playing: this.state.playing,
       tracks: Object.keys(this.state.tracks),
+    };
+  }
+
+  undo({ steps = 1 } = {}) {
+    if (this.undoStack.length === 0) {
+      return {
+        ok: false,
+        error: 'Nothing to undo.',
+        ...this.getHistorySummary(),
+      };
+    }
+    const count = Math.max(1, Math.min(this.undoStack.length, Math.round(Number(steps) || 1)));
+    let undoneEntry = null;
+    for (let i = 0; i < count; i++) {
+      const entry = this.undoStack.pop();
+      this.redoStack.push({
+        id: this.nextSnapshotId++,
+        label: entry.label,
+        timestamp: Date.now(),
+        t: this.elapsedLabel(),
+        state: this.captureMusicalState(),
+      });
+      this.applyMusicalState(entry.state);
+      undoneEntry = entry;
+    }
+
+    const intent = {
+      action: 'session.undo',
+      steps: count,
+      undone: undoneEntry?.label || null,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return {
+      ok: true,
+      steps: count,
+      undone: undoneEntry?.label || null,
+      tracks: Object.keys(this.state.tracks),
+      ...this.getHistorySummary(),
+    };
+  }
+
+  redo({ steps = 1 } = {}) {
+    if (this.redoStack.length === 0) {
+      return {
+        ok: false,
+        error: 'Nothing to redo.',
+        ...this.getHistorySummary(),
+      };
+    }
+    const count = Math.max(1, Math.min(this.redoStack.length, Math.round(Number(steps) || 1)));
+    let redoneEntry = null;
+    for (let i = 0; i < count; i++) {
+      const entry = this.redoStack.pop();
+      this.undoStack.push({
+        id: this.nextSnapshotId++,
+        label: entry.label,
+        timestamp: Date.now(),
+        t: this.elapsedLabel(),
+        state: this.captureMusicalState(),
+      });
+      this.applyMusicalState(entry.state);
+      redoneEntry = entry;
+    }
+
+    const intent = {
+      action: 'session.redo',
+      steps: count,
+      redone: redoneEntry?.label || null,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return {
+      ok: true,
+      steps: count,
+      redone: redoneEntry?.label || null,
+      tracks: Object.keys(this.state.tracks),
+      ...this.getHistorySummary(),
+    };
+  }
+
+  saveTake({ name, description = '' } = {}) {
+    const cleanName = String(name || '').trim() || `Take ${this.nextTakeNumber++}`;
+    const key = cleanName.toLowerCase();
+    const trackNames = Object.keys(this.state.tracks);
+    const summary = `${this.state.session} · ${this.state.bpm} BPM · ${this.state.style} · ${trackNames.length} track${trackNames.length === 1 ? '' : 's'}`;
+    const takeRecord = {
+      name: cleanName,
+      description: String(description || '').trim(),
+      savedAt: Date.now(),
+      t: this.elapsedLabel(),
+      summary,
+      state: this.captureMusicalState(),
+    };
+    this.takes.set(key, takeRecord);
+
+    const intent = {
+      action: 'session.save_take',
+      name: cleanName,
+      summary,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return {
+      ok: true,
+      take: {
+        name: takeRecord.name,
+        description: takeRecord.description,
+        savedAt: takeRecord.savedAt,
+        t: takeRecord.t,
+        summary: takeRecord.summary,
+      },
+      takes: this.listTakes(),
+    };
+  }
+
+  findTake(query) {
+    const raw = String(query || '').trim().toLowerCase();
+    if (!raw) return null;
+    if (this.takes.has(raw)) return this.takes.get(raw);
+
+    const normalize = (s) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\b(the|my|version|take|back|to)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const normQuery = normalize(raw);
+    let best = null;
+    for (const take of this.takes.values()) {
+      const nameLow = take.name.toLowerCase();
+      const normName = normalize(take.name);
+      if (nameLow.includes(raw) || raw.includes(nameLow)) {
+        return take;
+      }
+      if (normQuery && normName && (normName.includes(normQuery) || normQuery.includes(normName))) {
+        best = take;
+      }
+    }
+    return best;
+  }
+
+  restoreTake({ name } = {}) {
+    const found = this.findTake(name);
+    if (!found) {
+      return {
+        ok: false,
+        error: `No saved take matching "${name || ''}".`,
+        takes: this.listTakes(),
+      };
+    }
+
+    this.pushHistory(`Restore take: ${found.name}`);
+    this.applyMusicalState(found.state);
+
+    const intent = {
+      action: 'session.restore_take',
+      name: found.name,
+      summary: found.summary,
+    };
+    this.logStreamEvent({ event: 'tool.call', intent });
+    this.emitState();
+    return {
+      ok: true,
+      restored: found.name,
+      summary: found.summary,
+      tracks: Object.keys(this.state.tracks),
+      ...this.getHistorySummary(),
     };
   }
 }
