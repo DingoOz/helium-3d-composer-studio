@@ -247,6 +247,23 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     }
   });
 
+  it('loads an eight-bar techno starter with four kicks per bar', () => {
+    const session = new StudioSession();
+    assert.equal(session.loadPreset('afterhours-techno').ok, true);
+    const { bpm, bars, tracks, style } = session.state;
+    assert.equal(bpm, 128);
+    assert.equal(bars, 8);
+    assert.equal(style, 'techno');
+    assert.equal(tracks.drums.fx.drumKit, '909');
+    assert.equal(tracks.drums.notes.filter(n => n.midi === 36).length, 32);
+    assert.equal(tracks.bass.inst, 'acid_bass');
+    assert.equal(tracks.harmony.inst, 'juno_pad');
+    assert.equal(tracks.sequence.notes.length, 128);
+    assert.ok(Object.values(tracks).every(t => t.notes.every(n => n.startBeat >= 0 && n.startBeat < 32)));
+    session.undo();
+    assert.equal(Object.keys(session.state.tracks).length, 0);
+  });
+
   it('#4: quantizes interior pitch, timing, length and velocity edits while keeping mixer changes live', () => {
     for (const edit of [{ midi: 67 }, { startBeat: 1.25 }, { durationBeats: 2 }, { velocity: 0.4 }]) {
       const engine = new StudioAudioEngine();

@@ -40,6 +40,8 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 4. Open **http://127.0.0.1:4321** in your browser. If `agy` is not found or not signed in yet, an **Initial Setup Screen** will open automatically so you can verify `agy` / `ffmpeg` status or link a custom local `agy` binary path (stored locally in gitignored `.studio-config.json`). You can also reopen it anytime via **⚙ Setup** in the top bar.
 5. Click once to enable Web Audio, and start talking (`M`), humming (`H`), typing, or clicking the quick jam chips.
 
+New studios open with **Afterhours Techno**, an eight-bar 128 BPM groove in E minor. Existing saves still load first. Undo the first load for an empty canvas or choose the song from Presets.
+
 ### When commands get transcribed but the music does not change
 
 The background `agy` process cannot answer interactive permission prompts. Check its log for `soft-denying tool confirmation "McpTool"`. With a CLI that supports `--settings`, you can opt in to Helium's music tools for the studio process only.
