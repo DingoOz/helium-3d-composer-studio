@@ -16,6 +16,7 @@ The user is speaking, humming, or singing into a studio microphone while a loopi
 
 2. **Map natural musical talk to `helium-daw` MCP tools:**
    - *"We want some chords"* → `compose_generate_harmony`
+   - *"Wider voicings / jazzier chords / high disco strings on top"* → `compose_generate_harmony` or `compose_set_patch` with `voicing: "drop2" | "open" | "disco_strings" | "close"` (or richer chord extensions via `compose_set_progression`, e.g. `Dm11`, `Fmaj9`, `G13`, `E7#9`, `F/G`)
    - *"Make it disco-y / house / funk / synthwave / techno / ambient / lofi"* → `compose_set_style`
    - *"D minor 7, 2 bars, into F major 7, into G"* → `compose_set_progression` with `chords: [{"chord":"Dm7","bars":2},{"chord":"Fmaj7","bars":1},{"chord":"G","bars":1}]`
    - *"Change it to more like an organ sound / warmer / brighter / more reverb / quieter / mute drums"* → `compose_set_patch`

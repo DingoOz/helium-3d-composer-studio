@@ -35,6 +35,12 @@ export const DAW_TOOLS = [
           enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
           description: 'Optional style override.',
         },
+        voicing: {
+          type: 'string',
+          enum: ['close', 'drop2', 'open', 'disco_strings'],
+          description:
+            'Chord voicing style: close (smooth mid-range keyboard voice leading), drop2 (jazzy spread), open (wider voicing), or disco_strings (high disco strings on top).',
+        },
       },
       additionalProperties: false,
     },
@@ -55,6 +61,11 @@ export const DAW_TOOLS = [
           type: 'boolean',
           description: 'Whether to ensure a matching drum groove is playing (default: true).',
         },
+        voicing: {
+          type: 'string',
+          enum: ['close', 'drop2', 'open', 'disco_strings'],
+          description: 'Optional chord voicing style (close, drop2, open, disco_strings).',
+        },
       },
       required: ['style'],
       additionalProperties: false,
@@ -63,7 +74,7 @@ export const DAW_TOOLS = [
   {
     name: 'compose_set_progression',
     description:
-      'Set the chord progression with bar lengths (e.g. D minor 7 for 2 bars, into F major 7 for 1 bar, into G for 1 bar) and update all harmonic/bass/arp tracks seamlessly.',
+      'Set the chord progression with bar lengths (supports rich jazz/disco extensions like Dm11, Fmaj9, G13, E7#9, Gsus4, and slash chords like F/G) with smooth voice leading across all harmonic/bass/arp tracks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -73,7 +84,10 @@ export const DAW_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              chord: { type: 'string', description: 'Chord symbol like Dm7, Fmaj7, G, Am7, Bb.' },
+              chord: {
+                type: 'string',
+                description: 'Chord symbol like Dm7, Dm11, Fmaj9, G13, E7#9, F/G, Gsus4.',
+              },
               bars: { type: 'number', description: 'Duration in bars (default: 1).' },
             },
             required: ['chord'],
@@ -82,6 +96,11 @@ export const DAW_TOOLS = [
         key: {
           type: 'string',
           description: 'Optional session key label (e.g. "D minor", "C major").',
+        },
+        voicing: {
+          type: 'string',
+          enum: ['close', 'drop2', 'open', 'disco_strings'],
+          description: 'Optional chord voicing style (close, drop2, open, disco_strings).',
         },
       },
       required: ['chords'],
@@ -172,6 +191,11 @@ export const DAW_TOOLS = [
         gain: { type: 'number', description: 'Track volume from 0.0 to 1.2.' },
         muted: { type: 'boolean', description: 'Mute or unmute the track.' },
         pan: { type: 'number', description: 'Stereo pan from -1.0 (left) to 1.0 (right).' },
+        voicing: {
+          type: 'string',
+          enum: ['close', 'drop2', 'open', 'disco_strings'],
+          description: 'Chord voicing style when updating harmony (close, drop2, open, disco_strings).',
+        },
         fx: {
           type: 'object',
           properties: {
@@ -265,6 +289,7 @@ export function executeDawTool(session, name, args = {}) {
         bpm: session.state.bpm,
         window: session.state.window,
         style: session.state.style,
+        voicing: session.state.voicing,
         playing: session.state.playing,
         progression: session.state.progression,
         visuals: session.state.visuals,

@@ -6,6 +6,7 @@ import {
   generateBasslineNotes,
   generateArpNotes,
   generateDrumNotes,
+  normalizeVoicingStyle,
   quantizeTranscribedNotes,
 } from './musicTheory.mjs';
 
@@ -42,6 +43,7 @@ export class StudioSession extends EventEmitter {
       bars: 4,
       window: '4 bars (16 beats)',
       style: 'disco',
+      voicing: 'close',
       playing: true,
       progression: [],
       tracks: {},
@@ -156,6 +158,7 @@ export class StudioSession extends EventEmitter {
           this.state.bars,
           this.state.bpm,
           this.state.style,
+          this.state.voicing,
         );
       } else if (track.role === 'bass') {
         track.notes = generateBasslineNotes(
@@ -180,8 +183,9 @@ export class StudioSession extends EventEmitter {
 
   // === DAW TOOL IMPLEMENTATIONS ===
 
-  generateHarmony({ instrument = 'disco_piano', track = 'harmony', style } = {}) {
+  generateHarmony({ instrument = 'disco_piano', track = 'harmony', style, voicing } = {}) {
     if (style) this.state.style = style.toLowerCase();
+    if (voicing) this.state.voicing = normalizeVoicingStyle(voicing);
     if (this.state.progression.length === 0) {
       this.state.progression = defaultProgressionForKey(this.state.session);
     }
@@ -201,6 +205,7 @@ export class StudioSession extends EventEmitter {
       this.state.bars,
       this.state.bpm,
       this.state.style,
+      this.state.voicing,
     );
     this.state.playing = true;
     this.refreshVisualEnergy();
@@ -208,6 +213,7 @@ export class StudioSession extends EventEmitter {
       action: 'compose.generate_harmony',
       inst: instrument,
       track,
+      voicing: this.state.voicing,
       chords: this.state.progression.map((p) => p.chord),
     };
     this.logStreamEvent({ event: 'tool.call', intent });
@@ -216,14 +222,16 @@ export class StudioSession extends EventEmitter {
       ok: true,
       track,
       inst: instrument,
+      voicing: this.state.voicing,
       noteCount: tr.notes.length,
       progression: this.state.progression,
     };
   }
 
-  setStyle({ style = 'disco', includeDrums = true } = {}) {
+  setStyle({ style = 'disco', includeDrums = true, voicing } = {}) {
     const s = String(style).toLowerCase();
     this.state.style = s;
+    if (voicing) this.state.voicing = normalizeVoicingStyle(voicing);
     this.state.visuals.palette = STYLE_PALETTES[s] || 'magenta_cyan';
     if (s === 'disco') {
       this.state.visuals.showGoldDiscs = true;
@@ -253,8 +261,9 @@ export class StudioSession extends EventEmitter {
     return { ok: true, style: s, bpm: this.state.bpm, palette: this.state.visuals.palette };
   }
 
-  setProgression({ chords = [], key } = {}) {
+  setProgression({ chords = [], key, voicing } = {}) {
     if (key) this.state.session = key;
+    if (voicing) this.state.voicing = normalizeVoicingStyle(voicing);
     const normalized = [];
     for (const entry of chords) {
       if (typeof entry === 'string') {
@@ -283,11 +292,12 @@ export class StudioSession extends EventEmitter {
     this.refreshVisualEnergy();
     const intent = {
       action: 'compose.set_progression',
+      voicing: this.state.voicing,
       chords: normalized.map((c) => (c.bars > 1 ? `${c.chord} (${c.bars} bars)` : c.chord)),
     };
     this.logStreamEvent({ event: 'tool.call', intent });
     this.emitState();
-    return { ok: true, progression: normalized, window: this.state.window };
+    return { ok: true, progression: normalized, voicing: this.state.voicing, window: this.state.window };
   }
 
   generateBassline({ instrument = 'disco_bass', track = 'bass', style } = {}) {
@@ -367,7 +377,7 @@ export class StudioSession extends EventEmitter {
     return { ok: true, track, style: s, noteCount: tr.notes.length };
   }
 
-  setPatch({ track = 'harmony', instrument, gain, muted, pan, fx = {} } = {}) {
+  setPatch({ track = 'harmony', instrument, gain, muted, pan, voicing, fx = {} } = {}) {
     let tr = this.state.tracks[track];
     if (!tr) {
       // Try matching by role or fallback to harmony
@@ -383,17 +393,41 @@ export class StudioSession extends EventEmitter {
     if (fx && typeof fx === 'object') {
       tr.fx = { ...tr.fx, ...fx };
     }
+    if (voicing) {
+      this.state.voicing = normalizeVoicingStyle(voicing);
+      if (tr.role === 'harmony') {
+        if (this.state.progression.length === 0) {
+          this.state.progression = defaultProgressionForKey(this.state.session);
+        }
+        tr.notes = generateHarmonyNotes(
+          this.state.progression,
+          this.state.bars,
+          this.state.bpm,
+          this.state.style,
+          this.state.voicing,
+        );
+      }
+    }
     this.refreshVisualEnergy();
     const intent = {
       action: 'compose.set_patch',
       track: tr.name,
       inst: tr.inst,
+      ...(voicing ? { voicing: this.state.voicing } : {}),
       ...(typeof muted === 'boolean' ? { muted } : {}),
       ...(Object.keys(fx || {}).length > 0 ? { fx } : {}),
     };
     this.logStreamEvent({ event: 'tool.call', intent });
     this.emitState();
-    return { ok: true, track: tr.name, inst: tr.inst, gain: tr.gain, muted: tr.muted, fx: tr.fx };
+    return {
+      ok: true,
+      track: tr.name,
+      inst: tr.inst,
+      gain: tr.gain,
+      muted: tr.muted,
+      voicing: this.state.voicing,
+      fx: tr.fx,
+    };
   }
 
   transcribeVocalMelody({
