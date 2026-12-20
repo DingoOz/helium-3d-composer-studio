@@ -105,8 +105,10 @@ export class StudioEars {
     onHumFinished,
     onVocalStatus,
     onVocalFinished,
+    getMicFilter = () => true,
     getBpm,
   }) {
+    this.getMicFilter = getMicFilter;
     this.onVoiceAudio = onVoiceAudio || (() => {});
     this.onInterim = onInterim || (() => {});
     this.onSpeechStatus = onSpeechStatus || (() => {});
@@ -171,8 +173,11 @@ export class StudioEars {
     }
 
     try {
+      const filtered = this.getMicFilter();
       this.talkStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        // With suppression off, auto-gain can amplify room noise through
+        // the pauses between commands. Keep the two settings together.
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: filtered, autoGainControl: filtered },
       });
     } catch (err) {
       this.onSpeechStatus(false, `Mic error: ${err.message}`);
