@@ -97,16 +97,25 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
 
     const edited = structuredClone(session.state.tracks.topLine.notes);
     edited[0].midi += 2; // shift D5 -> E5
+    edited[0].durationBeats = 2;
+    edited[0].startBeat = 0.1234;
     edited.pop(); // delete second note
 
     const res = executeDawTool(session, 'compose_edit_notes', { track: 'topLine', notes: edited });
     assert.equal(res.ok, true);
     assert.equal(session.state.tracks.topLine.notes.length, 1);
     assert.equal(session.state.tracks.topLine.notes[0].midi, 76);
+    const note = session.state.tracks.topLine.notes[0];
+    assert.equal(note.note, 'E5');
+    assert.equal(note.hz, 659.3);
+    assert.equal(note.beat, '1/2');
+    assert.equal(note.dur, '0.98s (984ms)');
+    assert.equal(note.startBeat, 0.1234);
 
     // Undo restores the 2 original notes
     session.undo();
     assert.equal(session.state.tracks.topLine.notes.length, 2);
+    assert.equal(session.state.tracks.topLine.notes[0].hz, 587.3);
   });
 
   it('#14: supports all 5 starter presets, portable .helium.json export/import, and disk auto-save restore', () => {
