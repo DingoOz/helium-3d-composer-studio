@@ -501,11 +501,8 @@ body.projection-mode .studio-drawer {
 
 /* Audio Start Gate Banner (Web Audio requires user gesture) */
 .audio-banner {
-  position: fixed;
-  top: 72px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 30;
+  align-self: center;
+  margin-top: 12px;
   padding: 10px 20px;
   border-radius: 999px;
   background: linear-gradient(135deg, rgba(255, 43, 214, 0.9), rgba(59, 130, 246, 0.9));
