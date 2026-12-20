@@ -59,6 +59,7 @@ export class StudioSession extends EventEmitter {
       playing: true,
       playMode: 'loop', // 'loop' | 'arrangement'
       activeSection: 'Main',
+      arrangementIndex: -1,
       sections: {},
       arrangement: [],
       progression: [],
@@ -137,6 +138,7 @@ export class StudioSession extends EventEmitter {
       drumFill: this.state.drumFill,
       playMode: this.state.playMode,
       activeSection: this.state.activeSection,
+      arrangementIndex: this.state.arrangementIndex,
       sections: this.state.sections,
       arrangement: this.state.arrangement,
       progression: this.state.progression,
@@ -735,6 +737,7 @@ export class StudioSession extends EventEmitter {
       this.state.progression = [];
       this.state.sections = {};
       this.state.arrangement = [];
+      this.state.arrangementIndex = -1;
       this.state.playMode = 'loop';
       this.state.activeSection = 'Main';
     } else if (clearTrack && this.state.tracks[clearTrack]) {
@@ -961,8 +964,11 @@ export class StudioSession extends EventEmitter {
     return null;
   }
 
-  _applySectionToLiveState(section) {
+  _applySectionToLiveState(section, index) {
     this.state.activeSection = section.name;
+    this.state.arrangementIndex = Number.isInteger(index) && this.state.arrangement[index] === section.name
+      ? index
+      : this.state.arrangement.indexOf(section.name);
     this.state.bars = section.bars;
     this.state.window = `${section.bars} bars (${section.bars * 4} beats)`;
     if (section.style) this.state.style = section.style;
@@ -1144,6 +1150,7 @@ export class StudioSession extends EventEmitter {
 
     if (resolved.length > 0) {
       this.state.arrangement = resolved;
+      this.state.arrangementIndex = resolved.indexOf(this.state.activeSection);
     }
     if (playMode === 'arrangement' || playMode === 'loop') {
       this.state.playMode = playMode;
@@ -1151,7 +1158,7 @@ export class StudioSession extends EventEmitter {
       this.state.playMode = 'arrangement';
     }
 
-    if (this.state.arrangement.length > 0 && !this.state.sections[this.state.activeSection]) {
+    if (this.state.arrangement.length > 0 && !this.state.arrangement.includes(this.state.activeSection)) {
       this._applySectionToLiveState(this.state.sections[this.state.arrangement[0]]);
     }
 
@@ -1170,7 +1177,7 @@ export class StudioSession extends EventEmitter {
     };
   }
 
-  switchSection({ name, playMode, recordHistory = true } = {}) {
+  switchSection({ name, playMode, recordHistory = true, arrangementIndex } = {}) {
     if (playMode === 'loop' || playMode === 'arrangement') {
       this.state.playMode = playMode;
     }
@@ -1196,7 +1203,12 @@ export class StudioSession extends EventEmitter {
       this.pushHistory(`Switch section: ${key}`);
     }
     const section = this.state.sections[key];
-    this._applySectionToLiveState(section);
+    if (!recordHistory && key === this.state.activeSection && this.state.arrangement[arrangementIndex] === key) {
+      // Consecutive repeats only advance transport. Keep any live edits intact.
+      this.state.arrangementIndex = arrangementIndex;
+    } else {
+      this._applySectionToLiveState(section, arrangementIndex);
+    }
 
     if (recordHistory) {
       const intent = {
@@ -1340,6 +1352,7 @@ export class StudioSession extends EventEmitter {
       drumFill: typeof ms.drumFill === 'boolean' ? ms.drumFill : true,
       playMode: ms.playMode === 'arrangement' ? 'arrangement' : 'loop',
       activeSection: ms.activeSection || 'Main',
+      arrangementIndex: Number.isInteger(ms.arrangementIndex) ? ms.arrangementIndex : -1,
       sections: ms.sections && typeof ms.sections === 'object' ? ms.sections : {},
       arrangement: Array.isArray(ms.arrangement) ? ms.arrangement : [],
       progression: Array.isArray(ms.progression) ? ms.progression : [],
@@ -1399,6 +1412,7 @@ export class StudioSession extends EventEmitter {
     this.state.progression = structuredClone(preset.progression);
     this.state.sections = {};
     this.state.arrangement = [];
+    this.state.arrangementIndex = -1;
     this.state.playMode = 'loop';
     this.state.activeSection = 'Main';
     this.state.tracks = {};
