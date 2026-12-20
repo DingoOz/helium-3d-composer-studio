@@ -186,14 +186,29 @@ export class StudioSession extends EventEmitter {
     };
   }
 
-  pushHistory(label) {
-    this.undoStack.push({
+  _historyEntry(label, includeTakes) {
+    return {
       id: this.nextSnapshotId++,
       label: String(label || 'Session change'),
       timestamp: Date.now(),
       t: this.elapsedLabel(),
       state: this.captureMusicalState(),
-    });
+      // Project loads replace the take bank. Ordinary edits must leave later saves alone.
+      ...(includeTakes ? { takes: structuredClone(this.takes), nextTakeNumber: this.nextTakeNumber } : {}),
+    };
+  }
+
+  _restoreHistoryEntry(entry, oppositeStack) {
+    oppositeStack.push(this._historyEntry(entry.label, Boolean(entry.takes)));
+    this.applyMusicalState(entry.state);
+    if (entry.takes) {
+      this.takes = entry.takes;
+      this.nextTakeNumber = entry.nextTakeNumber;
+    }
+  }
+
+  pushHistory(label, { includeTakes = false } = {}) {
+    this.undoStack.push(this._historyEntry(label, includeTakes));
     if (this.undoStack.length > this.maxHistoryDepth) {
       this.undoStack.shift();
     }
@@ -821,14 +836,7 @@ export class StudioSession extends EventEmitter {
     let undoneEntry = null;
     for (let i = 0; i < count; i++) {
       const entry = this.undoStack.pop();
-      this.redoStack.push({
-        id: this.nextSnapshotId++,
-        label: entry.label,
-        timestamp: Date.now(),
-        t: this.elapsedLabel(),
-        state: this.captureMusicalState(),
-      });
-      this.applyMusicalState(entry.state);
+      this._restoreHistoryEntry(entry, this.redoStack);
       undoneEntry = entry;
     }
 
@@ -860,14 +868,7 @@ export class StudioSession extends EventEmitter {
     let redoneEntry = null;
     for (let i = 0; i < count; i++) {
       const entry = this.redoStack.pop();
-      this.undoStack.push({
-        id: this.nextSnapshotId++,
-        label: entry.label,
-        timestamp: Date.now(),
-        t: this.elapsedLabel(),
-        state: this.captureMusicalState(),
-      });
-      this.applyMusicalState(entry.state);
+      this._restoreHistoryEntry(entry, this.undoStack);
       redoneEntry = entry;
     }
 
@@ -1393,7 +1394,7 @@ export class StudioSession extends EventEmitter {
       return { ok: false, error: 'Duplicate take names in project file.' };
     }
     if (recordHistory) {
-      this.pushHistory('Load project (.helium.json)');
+      this.pushHistory('Load project (.helium.json)', { includeTakes: true });
     }
     const ms = payload.musicalState;
     this.applyMusicalState({
