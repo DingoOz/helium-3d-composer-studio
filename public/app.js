@@ -72,7 +72,18 @@ let state = null;
 let audioUnlocked = false;
 const bootTime = performance.now();
 
-const visualizer = new StudioVisualizer(canvas);
+let visualizer = null;
+try {
+  visualizer = new StudioVisualizer(canvas);
+} catch (error) {
+  // Keep audio, setup, editing and exports usable without a WebGL context.
+  console.warn('3D visualization unavailable', error);
+  btnProject.disabled = true;
+  btnProject.textContent = '3D unavailable';
+  btnProject.title = 'Projection requires WebGL 2. Audio and editing are available.';
+  statusPill.removeAttribute('title');
+  statusPill.style.cursor = 'default';
+}
 const drawer = new StudioDrawer(studioDrawerEl, {
   onDirectTool: (tool, args) => {
     ensureAudioUnlocked();
@@ -86,7 +97,7 @@ const drawer = new StudioDrawer(studioDrawerEl, {
 
 const audio = new StudioAudioEngine({
   onNoteTriggered: (track, note) => {
-    visualizer.spawnNoteBlock(track, note);
+    visualizer?.spawnNoteBlock(track, note);
   },
   onQuantizeState: ({ pending, mode, beatsUntilCommit }) => {
     if (pending) {
@@ -160,7 +171,7 @@ function connectWs() {
     if (msg.type === 'state') {
       state = msg.data;
       audio.updateState(state);
-      visualizer.updateVisualState(state.visuals);
+      visualizer?.updateVisualState(state.visuals);
       renderSessionHeader();
       renderHistoryControls();
       renderTracks();
@@ -706,6 +717,7 @@ btnJson.addEventListener('click', () => {
 });
 
 function toggleProjectionMode() {
+  if (!visualizer) return;
   document.body.classList.toggle('projection-mode');
   const on = document.body.classList.contains('projection-mode');
   btnProject.classList.toggle('active', on);
@@ -885,8 +897,7 @@ window.addEventListener('keydown', async (e) => {
 // 60fps render loop + live clock
 function animate() {
   requestAnimationFrame(animate);
-  const metrics = audio.getAudioMetrics();
-  visualizer.render(metrics);
+  visualizer?.render(audio.getAudioMetrics());
   streamClock.textContent = `${((performance.now() - bootTime) / 1000).toFixed(2)}s`;
 }
 
