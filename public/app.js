@@ -182,6 +182,23 @@ midiSelect.addEventListener('change', () => {
   audio.selectMidiOutput(midiSelect.value);
 });
 
+let replyTimer;
+function showCommandReply(data) {
+  const response = String(data?.response || '').trim();
+  const transcript = String(data?.transcript || '').trim();
+  // Local transcription can return only sound labels instead of spoken words.
+  const noSpeech = /^(?:\([^()]+\)\s*)+$/.test(transcript)
+    || /^Transcript:\s*"\(no speech detected\)"/i.test(response);
+  clearTimeout(replyTimer);
+  const caption = noSpeech
+    ? 'No words detected. Move closer to the mic or type your request.'
+    : response ? `Helium: ${response}` : 'Helium returned no reply. Check the tracks before retrying.';
+  interimCaption.textContent = caption;
+  replyTimer = setTimeout(() => {
+    if (interimCaption.textContent === caption) interimCaption.textContent = '';
+  }, 8000);
+}
+
 // WebSocket connection to local Node server (which bridges unmodified `agy` + MCP)
 let ws = null;
 function connectWs() {
@@ -221,6 +238,8 @@ function connectWs() {
       updateStatusPill();
     } else if (msg.type === 'agy_step') {
       handleAgyStep(msg.data);
+    } else if (msg.type === 'agy_reply') {
+      showCommandReply(msg.data);
     } else if (msg.type === 'export_request') {
       handleExportAction(msg.data?.format || 'all', msg.data?.loops || 1);
     } else if (msg.type === 'error') {
@@ -485,10 +504,7 @@ const ears = new StudioEars({
       if (!data.ok) {
         interimCaption.textContent = `Voice error: ${data.error || 'failed'}`;
       } else {
-        interimCaption.textContent = data.response ? `Helium: ${data.response}` : '';
-        setTimeout(() => {
-          if (interimCaption.textContent.startsWith('Helium:')) interimCaption.textContent = '';
-        }, 4500);
+        showCommandReply(data);
       }
     } catch (err) {
       interimCaption.textContent = `Voice upload error: ${err.message}`;
