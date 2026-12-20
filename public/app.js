@@ -681,14 +681,16 @@ btnRedo.addEventListener('click', async () => {
 
 btnSaveTake.addEventListener('click', async () => {
   await ensureAudioUnlocked();
-  const nextNum = (state?.history?.takes?.length || 0) + 1;
+  const used = new Set((state?.history?.takes || []).map((take) => take.name.toLowerCase()));
+  let nextNum = 1;
+  while (used.has(`take ${nextNum}`)) nextNum++;
   const suggested = `Take ${nextNum}`;
   const name = window.prompt('Name this take (e.g. "Organ Version", "Take 1"):', suggested);
   if (name === null) return;
   sendWs({
     type: 'direct_tool',
     tool: 'session_save_take',
-    args: { name: name.trim() || suggested },
+    args: { name: name.trim() },
   });
 });
 
