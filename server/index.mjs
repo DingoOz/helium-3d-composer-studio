@@ -426,7 +426,9 @@ wss.on('connection', (ws) => {
       // Automatic arrangement playback advance from StudioAudioEngine (#6)
       try {
         if (session.state.playMode === 'arrangement' && msg.nextSection) {
-          session.switchSection({ name: msg.nextSection, recordHistory: false });
+          session.switchSection({
+            name: msg.nextSection, arrangementIndex: msg.arrangementIndex, recordHistory: false,
+          });
         }
       } catch {}
     }

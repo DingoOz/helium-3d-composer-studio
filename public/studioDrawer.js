@@ -169,12 +169,13 @@ export class StudioDrawer {
     const playMode = this.state.playMode || 'loop';
 
     const list = arrangement.length > 0 ? arrangement : sections;
+    const current = list[this.state.arrangementIndex] === active ? this.state.arrangementIndex : list.indexOf(active);
     const pillsHtml =
       list.length > 0
         ? list
             .map(
-              (name) =>
-                `<button class="sec-pill${name === active ? ' active' : ''}" data-sec-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
+              (name, index) =>
+                `<button class="sec-pill${index === current ? ' active' : ''}" data-sec-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
             )
             .join('<span class="sec-arrow">→</span>')
         : `<span class="sec-hint">Single loop (${this.state.bars || 4} bars) · Ask Helium to add Intro / Breakdown / Chorus</span>`;
@@ -187,9 +188,9 @@ export class StudioDrawer {
       </div>
     `;
 
-    this.sectionBarEl.querySelectorAll('[data-sec-name]').forEach((btn) => {
+    this.sectionBarEl.querySelectorAll('[data-sec-name]').forEach((btn, arrangementIndex) => {
       btn.addEventListener('click', () => {
-        this.onDirectTool('compose_switch_section', { name: btn.getAttribute('data-sec-name') });
+        this.onDirectTool('compose_switch_section', { name: btn.getAttribute('data-sec-name'), arrangementIndex });
       });
     });
     this.sectionBarEl.querySelectorAll('[data-play-mode]').forEach((btn) => {

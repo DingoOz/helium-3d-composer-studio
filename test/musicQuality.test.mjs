@@ -6,6 +6,7 @@ import {
   getGrooveTemplate,
 } from '../server/musicTheory.mjs';
 import { StudioSession } from '../server/session.mjs';
+import { StudioAudioEngine } from '../public/audioEngine.js';
 import { executeDawTool } from '../server/mcp.mjs';
 
 describe('Issues #6, #7, #9, #10: Humanization, Multi-Section Song Arrangement, Synth FX & Vocals', () => {
@@ -57,6 +58,33 @@ describe('Issues #6, #7, #9, #10: Humanization, Multi-Section Song Arrangement, 
     executeDawTool(session, 'session_control', { swing: 0.1, humanize: 0.15, drumFill: false });
     assert.equal(session.state.swing, 0.1);
     assert.equal(session.state.drumFill, false);
+  });
+
+  it('#6: advances through repeated names, including consecutive sections and loop wrap', () => {
+    const session = new StudioSession();
+    const sequence = ['Verse', 'Verse', 'Chorus', 'Verse', 'Outro'];
+    session.setArrangement({ sequence });
+    const history = session.undoStack.length;
+    const engine = new StudioAudioEngine({
+      onSectionAdvance(name, arrangementIndex) {
+        session.switchSection({ name, arrangementIndex, recordHistory: false });
+      },
+    });
+    engine.ctx = { currentTime: 0 };
+    for (let i = 0; i < sequence.length; i++) {
+      assert.equal(session.state.activeSection, sequence[i]);
+      assert.equal(session.state.arrangementIndex, i);
+      engine.updateState(structuredClone(session.getSnapshot()));
+      engine.currentStep = session.state.bars * 16 - 1;
+      engine.nextStepTime = 0.08;
+      engine._schedulerTick();
+    }
+    assert.equal(session.state.arrangementIndex, 0);
+    assert.equal(session.undoStack.length, history);
+    session.switchSection({ name: 'Verse', arrangementIndex: 3 });
+    const restored = new StudioSession();
+    restored.importProjectJson(session.exportProjectJson());
+    assert.equal(restored.state.arrangementIndex, 3);
   });
 
   it('#6: creates, duplicates, mutates, sequences, and switches multi-section song arrangements', () => {

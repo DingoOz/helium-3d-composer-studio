@@ -96,8 +96,8 @@ const audio = new StudioAudioEngine({
       quantizeBadge.classList.add('hidden');
     }
   },
-  onSectionAdvance: (nextSection) => {
-    sendWs({ type: 'section_advance', nextSection });
+  onSectionAdvance: (nextSection, arrangementIndex) => {
+    sendWs({ type: 'section_advance', nextSection, arrangementIndex });
   },
   onBarTick: (pos) => {
     drawer.highlightPlaybackPosition(pos);

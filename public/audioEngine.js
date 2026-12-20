@@ -295,6 +295,7 @@ export class StudioAudioEngine {
     this.state.playMode = newState.playMode;
     this.state.sections = newState.sections;
     this.state.arrangement = newState.arrangement;
+    this.state.arrangementIndex = newState.arrangementIndex;
 
     if (!newState.tracks?.vocals && this.vocalBuffer) {
       this.clearVocalAudio();
@@ -652,11 +653,12 @@ export class StudioAudioEngine {
         Array.isArray(this.state.arrangement) &&
         this.state.arrangement.length > 1
       ) {
-        const idx = this.state.arrangement.indexOf(this.state.activeSection);
-        const nextSection = this.state.arrangement[(idx + 1) % this.state.arrangement.length];
-        if (nextSection && nextSection !== this.state.activeSection) {
-          this.onSectionAdvance(nextSection);
-        }
+        const { arrangement, activeSection, arrangementIndex } = this.state;
+        const idx = arrangement[arrangementIndex] === activeSection
+          ? arrangementIndex
+          : arrangement.indexOf(activeSection);
+        const nextIndex = (idx + 1) % arrangement.length;
+        this.onSectionAdvance(arrangement[nextIndex], nextIndex);
       }
       this.currentStep = nextStep;
     }
