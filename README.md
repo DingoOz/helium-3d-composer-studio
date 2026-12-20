@@ -54,6 +54,8 @@ For short music commands, whisper.cpp gets a studio vocabulary hint. To choose a
 
 Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads. Choose **Local Fast STT Only** to keep mic audio local when the recognizer fails. Auto mode can fall back to native audio. Recognized text is still sent to the composer.
 
+For optional local voice controls, set `"quickVoice": true` in the host's gitignored `.studio-config.json` and restart. After local transcription, simple requests like “add a drum beat”, “add a bass line”, “pause” and “play” use the studio controls directly. Drum and bass requests regenerate those parts using the current patches. “Slow the beat down a little bit” reduces the tempo by 4 BPM. “Speed it up” raises it by 8 BPM. You can also specify an exact tempo, such as “set the tempo to 124 BPM”. Compound requests and edits during a pending composer turn follow the normal queue.
+
 ## Controls & Keyboard Shortcuts
 
 - `Space` — Play / Pause live loop
