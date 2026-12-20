@@ -667,7 +667,7 @@ export async function handleMcpRequest(req, res, session) {
         responses.push(
           jsonRpcResponse(id, {
             content: [{ type: 'text', text: JSON.stringify(result) }],
-            isError: false,
+            isError: result?.ok === false,
           }),
         );
       } catch (err) {
