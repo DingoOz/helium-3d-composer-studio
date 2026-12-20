@@ -66,6 +66,29 @@ describe('Issue #12: Undo / Redo snapshot history and named takes', () => {
     assert.equal(session.getHistorySummary().redoCount, 0);
   });
 
+  it('restores the right take bank across project undo and redo only', () => {
+    const session = new StudioSession();
+    session.sessionControl({ bpm: 100 });
+    session.saveTake({ name: 'Original' });
+    const other = new StudioSession();
+    other.sessionControl({ bpm: 135 });
+    other.saveTake({ name: 'Imported' });
+    session.importProjectJson(other.exportProjectJson());
+    session.sessionControl({ bpm: 150 });
+    session.saveTake({ name: 'Later' });
+    const names = () => session.listTakes().map((take) => take.name);
+
+    session.undo();
+    assert.deepEqual(names(), ['Imported', 'Later']);
+    session.undo();
+    assert.deepEqual(names(), ['Original']);
+    assert.equal(session.findTake('Original').state.bpm, 100);
+    session.redo({ steps: 2 });
+    assert.equal(session.state.bpm, 150);
+    assert.deepEqual(names(), ['Imported', 'Later']);
+    assert.equal(session.findTake('Imported').state.bpm, 135);
+  });
+
   it('does not pollute undo history on pure transport play/pause toggles', () => {
     const session = new StudioSession();
     session.generateHarmony({ instrument: 'disco_piano' });
