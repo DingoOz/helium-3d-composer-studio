@@ -23,7 +23,7 @@ export const DAW_TOOLS = [
       properties: {
         instrument: {
           type: 'string',
-          enum: ['disco_piano', 'organ', 'electric_piano', 'warm_pad'],
+          enum: ['disco_piano', 'organ', 'electric_piano', 'fm_rhodes', 'disco_strings', 'juno_pad', 'warm_pad'],
           description: 'Synth patch for the chords (default: disco_piano).',
         },
         track: {
@@ -65,6 +65,18 @@ export const DAW_TOOLS = [
           type: 'string',
           enum: ['close', 'drop2', 'open', 'disco_strings'],
           description: 'Optional chord voicing style (close, drop2, open, disco_strings).',
+        },
+        swing: {
+          type: 'number',
+          description: 'Optional 16th/8th swing amount from 0.0 (straight) to 0.75 (heavy shuffle).',
+        },
+        humanize: {
+          type: 'number',
+          description: 'Optional micro-timing & velocity humanization amount from 0.0 (tight) to 1.0 (loose).',
+        },
+        drumFill: {
+          type: 'boolean',
+          description: 'Enable automatic 4th/8th-bar turnaround drum fills (default: style template).',
         },
       },
       required: ['style'],
@@ -116,7 +128,7 @@ export const DAW_TOOLS = [
       properties: {
         instrument: {
           type: 'string',
-          enum: ['disco_bass', 'synth_bass', 'acid_bass'],
+          enum: ['disco_bass', 'synth_bass', 'acid_bass', 'slap_bass'],
           description: 'Bass synth patch (default: disco_bass).',
         },
         track: { type: 'string', description: 'Track name (default: bass).' },
@@ -158,6 +170,15 @@ export const DAW_TOOLS = [
           enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
         },
         track: { type: 'string', description: 'Track name (default: drums).' },
+        drumKit: {
+          type: 'string',
+          enum: ['acoustic_disco', '707', '909', 'procedural'],
+          description: 'Drum kit flavor (707, 909, acoustic_disco, procedural).',
+        },
+        drumFill: {
+          type: 'boolean',
+          description: 'Enable turnaround drum fill at the end of every 4th bar.',
+        },
       },
       additionalProperties: false,
     },
@@ -165,13 +186,13 @@ export const DAW_TOOLS = [
   {
     name: 'compose_set_patch',
     description:
-      'Change the instrument patch, volume, mute state, or synth/FX settings (filterCutoff, resonance, reverb, delay, chorus, drive, attack, release) of any track.',
+      'Change the instrument patch, volume, mute/solo state, drum kit, or synth/FX settings (filterCutoff, resonance, reverb, delay, chorus, drive, sidechain, eqLow, eqMid, eqHigh, attack, release) of any track including vocals.',
     inputSchema: {
       type: 'object',
       properties: {
         track: {
           type: 'string',
-          description: 'Track name or role (e.g. harmony, bass, arp, topLine, drums).',
+          description: 'Track name or role (e.g. harmony, bass, arp, topLine, drums, vocals).',
         },
         instrument: {
           type: 'string',
@@ -179,22 +200,33 @@ export const DAW_TOOLS = [
             'disco_piano',
             'organ',
             'electric_piano',
+            'fm_rhodes',
+            'disco_strings',
+            'juno_pad',
             'warm_pad',
             'disco_bass',
             'synth_bass',
             'acid_bass',
+            'slap_bass',
             'sparkle_arp',
             'lead_synth',
             'disco_drums',
+            'vocal_audio',
           ],
         },
         gain: { type: 'number', description: 'Track volume from 0.0 to 1.2.' },
         muted: { type: 'boolean', description: 'Mute or unmute the track.' },
+        solo: { type: 'boolean', description: 'Solo or unsolo the track.' },
         pan: { type: 'number', description: 'Stereo pan from -1.0 (left) to 1.0 (right).' },
         voicing: {
           type: 'string',
           enum: ['close', 'drop2', 'open', 'disco_strings'],
           description: 'Chord voicing style when updating harmony (close, drop2, open, disco_strings).',
+        },
+        drumKit: {
+          type: 'string',
+          enum: ['acoustic_disco', '707', '909', 'procedural'],
+          description: 'Switch drum kit when targeting drums.',
         },
         fx: {
           type: 'object',
@@ -205,6 +237,11 @@ export const DAW_TOOLS = [
             delay: { type: 'number' },
             chorus: { type: 'number' },
             drive: { type: 'number' },
+            sidechain: { type: 'number', description: 'Kick-triggered sidechain ducking depth (0.0 to 1.0).' },
+            eqLow: { type: 'number', description: 'Low shelf EQ in dB (-12 to +12).' },
+            eqMid: { type: 'number', description: 'Mid peaking EQ in dB (-12 to +12).' },
+            eqHigh: { type: 'number', description: 'High shelf EQ in dB (-12 to +12).' },
+            drumKit: { type: 'string', enum: ['acoustic_disco', '707', '909', 'procedural'] },
             attack: { type: 'number' },
             release: { type: 'number' },
           },
@@ -259,6 +296,9 @@ export const DAW_TOOLS = [
         bpm: { type: 'number', description: 'Tempo in BPM (50-200).' },
         key: { type: 'string', description: 'Key name like "D minor", "F major", "A minor".' },
         bars: { type: 'number', description: 'Loop length in bars (1-16).' },
+        swing: { type: 'number', description: 'Global swing feel (0.0 to 0.75).' },
+        humanize: { type: 'number', description: 'Global micro-timing & velocity humanization (0.0 to 1.0).' },
+        drumFill: { type: 'boolean', description: 'Enable/disable turnaround drum fills at end of 4th/8th bars.' },
         playing: { type: 'boolean', description: 'Start or pause playback.' },
         clearTrack: { type: 'string', description: 'Name of a single track to remove.' },
         clearAll: { type: 'boolean', description: 'Clear all tracks and start fresh.' },
@@ -344,6 +384,126 @@ export const DAW_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'compose_create_section',
+    description:
+      'Create or update a named song section (Intro, Verse, Breakdown, Chorus, Outro) with custom bar length, muted/active tracks, progression override, energy, and palette.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Section name like Intro, Verse, Breakdown, Chorus, Outro.' },
+        bars: { type: 'number', description: 'Section length in bars (1-16).' },
+        copyFrom: { type: 'string', description: 'Optional existing section name to duplicate and mutate.' },
+        mutedTracks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Track names or roles muted in this section (e.g. ["drums", "bass"] for a breakdown).',
+        },
+        activeTracks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional allowlist of tracks active in this section.',
+        },
+        progression: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              chord: { type: 'string' },
+              bars: { type: 'number' },
+            },
+            required: ['chord'],
+          },
+          description: 'Optional chord progression override for this section.',
+        },
+        style: {
+          type: 'string',
+          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
+        },
+        voicing: { type: 'string', enum: ['close', 'drop2', 'open', 'disco_strings'] },
+        visualPalette: {
+          type: 'string',
+          enum: ['magenta_cyan', 'disco_gold', 'purple_blue', 'neon_emerald'],
+        },
+        energy: { type: 'number', description: 'Visual/arrangement energy 0.2 to 1.0.' },
+        drumFill: { type: 'boolean', description: 'Include turnaround fill at the end of this section.' },
+        switchTo: { type: 'boolean', description: 'Switch to this section immediately (default: true).' },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'compose_set_arrangement',
+    description:
+      'Set the ordered multi-section song arrangement sequence (e.g. ["Intro", "Verse", "Breakdown", "Chorus", "Outro"]) and switch between loop or full arrangement playback.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sequence: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Ordered section names to play through automatically.',
+        },
+        playMode: {
+          type: 'string',
+          enum: ['loop', 'arrangement'],
+          description: 'Play full arrangement sequence or loop active section.',
+        },
+      },
+      required: ['sequence'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'compose_switch_section',
+    description:
+      'Jump to a named section (e.g. "Chorus", "Breakdown") or toggle between loop and arrangement playback.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Section name to activate.' },
+        playMode: { type: 'string', enum: ['loop', 'arrangement'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'session_export',
+    description:
+      'Export the live track as a Standard MIDI File (.mid), stereo WAV mixdown, individual WAV stems (.zip), or all formats.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        format: {
+          type: 'string',
+          enum: ['midi', 'wav', 'stems', 'all'],
+          description: 'Export format (default: all).',
+        },
+        loops: {
+          type: 'number',
+          description: 'Number of loop repeats to render (1-8, default: 1).',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'session_load_preset',
+    description:
+      'Load one of the curated Starter Jam Presets (disco-d-minor, french-house, midnight-synthwave, funk-pocket, lofi-chill).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        preset: {
+          type: 'string',
+          description: 'Preset ID or name (e.g. "french-house", "funk-pocket", "lofi-chill").',
+        },
+      },
+      required: ['preset'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export function executeDawTool(session, name, args = {}) {
@@ -355,6 +515,13 @@ export function executeDawTool(session, name, args = {}) {
         window: session.state.window,
         style: session.state.style,
         voicing: session.state.voicing,
+        swing: session.state.swing,
+        humanize: session.state.humanize,
+        drumFill: session.state.drumFill,
+        playMode: session.state.playMode,
+        activeSection: session.state.activeSection,
+        arrangement: session.state.arrangement,
+        sections: Object.keys(session.state.sections || {}),
         playing: session.state.playing,
         progression: session.state.progression,
         visuals: session.state.visuals,
@@ -366,7 +533,9 @@ export function executeDawTool(session, name, args = {}) {
               role: t.role,
               inst: t.inst,
               muted: t.muted,
+              solo: Boolean(t.solo),
               gain: t.gain,
+              pan: t.pan,
               noteCount: t.notes.length,
               fx: t.fx,
             },
@@ -399,6 +568,20 @@ export function executeDawTool(session, name, args = {}) {
       return session.saveTake(args);
     case 'session_restore_take':
       return session.restoreTake(args);
+    case 'compose_create_section':
+      return session.createSection(args);
+    case 'compose_set_arrangement':
+      return session.setArrangement(args);
+    case 'compose_switch_section':
+      return session.switchSection(args);
+    case 'compose_edit_notes':
+      return session.editTrackNotes(args);
+    case 'vocals_register_take':
+      return session.registerVocalTake(args);
+    case 'session_export':
+      return session.requestExport(args);
+    case 'session_load_preset':
+      return session.loadPreset(args.preset || args.id || args.name);
     default:
       throw new Error(`Unknown DAW tool: ${name}`);
   }

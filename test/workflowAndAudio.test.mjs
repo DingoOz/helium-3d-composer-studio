@@ -1,0 +1,203 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { StudioSession } from '../server/session.mjs';
+import { executeDawTool } from '../server/mcp.mjs';
+import { exportSessionToMidi } from '../server/midiExport.mjs';
+import { listStarterPresets } from '../server/presets.mjs';
+import { encodeAudioBufferToWav, createZipArchive } from '../public/wavExporter.js';
+import { StudioAudioEngine } from '../public/audioEngine.js';
+
+describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Roll Sync, Auto-Save & Presets', () => {
+  it('#11: exports valid Standard MIDI File (Format 1) preserving tracks, tempo, and drum channel 10', () => {
+    const session = new StudioSession();
+    session.loadPreset('disco-d-minor');
+
+    const midi = exportSessionToMidi(session.state, { loops: 2 });
+    assert.ok(Buffer.isBuffer(midi));
+    // Verify MThd header
+    assert.equal(midi.subarray(0, 4).toString('ascii'), 'MThd');
+    assert.equal(midi.readUInt32BE(4), 6);
+    assert.equal(midi.readUInt16BE(8), 1, 'Format 1 multi-track MIDI');
+    const trackCount = midi.readUInt16BE(10);
+    assert.equal(trackCount, 5, '1 tempo meta track + 4 musical tracks (harmony, bass, drums, arp)');
+    assert.equal(midi.readUInt16BE(12), 480, '480 PPQN resolution');
+
+    // Walk every MTrk chunk and confirm exact byte structure & End-Of-Track marker
+    let offset = 14;
+    let sawTempoMeta = false;
+    let sawDrumChannelNoteOn = false;
+    for (let t = 0; t < trackCount; t++) {
+      assert.equal(midi.subarray(offset, offset + 4).toString('ascii'), 'MTrk');
+      const chunkLen = midi.readUInt32BE(offset + 4);
+      const body = midi.subarray(offset + 8, offset + 8 + chunkLen);
+      // Must end with End of Track meta event FF 2F 00
+      assert.deepEqual(Array.from(body.subarray(-3)), [0xff, 0x2f, 0x00]);
+      if (t === 0 && body.includes(Buffer.from([0xff, 0x51, 0x03]))) {
+        sawTempoMeta = true;
+      }
+      if (body.includes(0x99)) {
+        sawDrumChannelNoteOn = true; // Channel 10 (index 9) Note On = 0x99
+      }
+      offset += 8 + chunkLen;
+    }
+    assert.equal(offset, midi.length, 'MIDI chunk sizes should match exact buffer length');
+    assert.equal(sawTempoMeta, true, 'Track 0 must include Set Tempo meta event');
+    assert.equal(sawDrumChannelNoteOn, true, 'Drum track must use MIDI channel 10 (0x99)');
+
+    // Also verify session_export MCP tool emits export_request
+    let emitted = null;
+    session.on('export_request', (p) => {
+      emitted = p;
+    });
+    const exp = executeDawTool(session, 'session_export', { format: 'all', loops: 2 });
+    assert.equal(exp.ok, true);
+    assert.equal(emitted.format, 'all');
+    assert.equal(emitted.loops, 2);
+  });
+
+  it('#11: encodes valid 16-bit stereo RIFF/WAVE and valid uncompressed PKZIP stem archives', () => {
+    const fakeBuf = {
+      numberOfChannels: 2,
+      sampleRate: 44100,
+      length: 256,
+      getChannelData: () => new Float32Array(256).fill(0.25),
+    };
+    const wav = encodeAudioBufferToWav(fakeBuf);
+    assert.equal(Buffer.from(wav.subarray(0, 4)).toString('ascii'), 'RIFF');
+    assert.equal(Buffer.from(wav.subarray(8, 12)).toString('ascii'), 'WAVE');
+    assert.equal(wav.length, 44 + 256 * 2 * 2);
+
+    const zip = createZipArchive([
+      { name: 'harmony.wav', data: wav },
+      { name: 'drums.wav', data: wav },
+    ]);
+    // Local file header PK\x03\x04 and End of Central Directory PK\x05\x06
+    assert.equal(zip[0], 0x50);
+    assert.equal(zip[1], 0x4b);
+    assert.equal(zip[2], 0x03);
+    assert.equal(zip[3], 0x04);
+    assert.equal(zip[zip.length - 22], 0x50);
+    assert.equal(zip[zip.length - 21], 0x4b);
+    assert.equal(zip[zip.length - 20], 0x05);
+    assert.equal(zip[zip.length - 19], 0x06);
+  });
+
+  it('#13: syncs Piano Roll note edits back to StudioSession with full Undo support', () => {
+    const session = new StudioSession();
+    session.transcribeVocalMelody({
+      notes: [
+        { note: 'D5', startBeat: 0, durationBeats: 1 },
+        { note: 'F5', startBeat: 1, durationBeats: 1 },
+      ],
+    });
+    assert.equal(session.state.tracks.topLine.notes.length, 2);
+
+    const edited = structuredClone(session.state.tracks.topLine.notes);
+    edited[0].midi += 2; // shift D5 -> E5
+    edited.pop(); // delete second note
+
+    const res = executeDawTool(session, 'compose_edit_notes', { track: 'topLine', notes: edited });
+    assert.equal(res.ok, true);
+    assert.equal(session.state.tracks.topLine.notes.length, 1);
+    assert.equal(session.state.tracks.topLine.notes[0].midi, 76);
+
+    // Undo restores the 2 original notes
+    session.undo();
+    assert.equal(session.state.tracks.topLine.notes.length, 2);
+  });
+
+  it('#14: supports all 5 starter presets, portable .helium.json export/import, and disk auto-save restore', () => {
+    const presets = listStarterPresets();
+    assert.equal(presets.length, 5);
+
+    const session = new StudioSession();
+    for (const p of presets) {
+      const r = session.loadPreset(p.id);
+      assert.equal(r.ok, true, `Preset ${p.id} should load cleanly`);
+      assert.ok(Object.keys(session.state.tracks).length >= 3);
+    }
+
+    // Save take + auto-save to temp file + restore in fresh StudioSession
+    session.loadPreset('french-house');
+    session.saveTake({ name: 'House Hook' });
+    const tmpFile = path.join(os.tmpdir(), `helium-test-${Date.now()}.helium.json`);
+    try {
+      session.enableAutoSave(tmpFile);
+      assert.equal(session.saveAutoSaveNow(), true);
+      assert.ok(fs.existsSync(tmpFile));
+
+      const restoredSession = new StudioSession();
+      assert.equal(restoredSession.restoreAutoSave(tmpFile), true);
+      assert.equal(restoredSession.state.session, 'A minor');
+      assert.equal(restoredSession.state.bpm, 124);
+      assert.equal(restoredSession.state.style, 'house');
+      assert.equal(restoredSession.listTakes().length, 1);
+      assert.equal(restoredSession.listTakes()[0].name, 'House Hook');
+    } finally {
+      fs.rmSync(tmpFile, { force: true });
+    }
+  });
+
+  it('#4 & #5: queues arrangement changes to bar boundary while applying mixer/FX edits instantly', () => {
+    const qEvents = [];
+    const engine = new StudioAudioEngine({
+      onQuantizeState: (e) => qEvents.push(e),
+    });
+    engine.setQuantization('bar');
+    // Mock minimal active AudioContext presence so quantization activates
+    engine.ctx = { currentTime: 1.0 };
+
+    const s1 = new StudioSession();
+    s1.loadPreset('disco-d-minor');
+    engine.updateState(s1.getSnapshot());
+    assert.equal(engine.pendingState, null);
+
+    // Live mixer mute edit (same arrangement) -> applies immediately, never queued!
+    s1.setPatch({ track: 'arp', muted: true, gain: 0.4 });
+    engine.updateState(s1.getSnapshot());
+    assert.equal(engine.pendingState, null);
+    assert.equal(engine.state.tracks.arp.muted, true);
+    assert.equal(engine.state.tracks.arp.gain, 0.4);
+
+    // Chord progression swap -> queued into pendingState until next bar boundary!
+    s1.setProgression({
+      chords: [
+        { chord: 'Am9', bars: 2 },
+        { chord: 'Dm9', bars: 2 },
+      ],
+    });
+    engine.updateState(s1.getSnapshot());
+    assert.ok(engine.pendingState !== null, 'Progression change should queue in bar quantization mode');
+    assert.equal(qEvents[qEvents.length - 1].pending, true);
+
+    // Commit at bar boundary
+    assert.equal(engine._isQuantizeBoundary(16, 64), true);
+    assert.equal(engine._isQuantizeBoundary(5, 64), false);
+    engine._commitPendingState();
+    assert.equal(engine.pendingState, null);
+    assert.equal(engine.state.progression[0].chord, 'Am9');
+
+    // Playback position maps step -> active chord index accurately for Live Chord Strip (#13)
+    assert.equal(engine.getPlaybackPosition(0).activeChordIndex, 0);
+    assert.equal(engine.getPlaybackPosition(32).activeChordIndex, 1);
+
+    // Voice stealing (#5): enforces maxTrackVoices cap by cleanly stealing oldest voice
+    let stolenCount = 0;
+    engine.maxTrackVoices = 3;
+    const makeFakeVoice = () => ({
+      gain: { cancelScheduledValues() {}, setTargetAtTime() {} },
+    });
+    for (let i = 0; i < 5; i++) {
+      engine._registerVoice('arp', 10.0 + i, makeFakeVoice(), [
+        () => {
+          stolenCount++;
+        },
+      ]);
+    }
+    assert.equal(engine.activeVoices.length, 3);
+    assert.equal(stolenCount, 2, 'Oldest voices should be stolen cleanly once track cap is reached');
+  });
+});

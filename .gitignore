@@ -1,6 +1,7 @@
 node_modules/
 .voice_tmp/
 .studio-config.json
+.studio-sessions/
 .env
 .env.*
 .DS_Store

@@ -6,12 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { detectLocalStt } from './stt.mjs';
 
 const execFileAsync = promisify(execFile);
 
 export function getConfigPath(rootDir) {
   return path.join(rootDir, '.studio-config.json');
 }
+
+const ALLOWED_STT_MODES = new Set(['auto', 'local', 'native']);
 
 export function loadLocalConfig(rootDir) {
   const cfgPath = getConfigPath(rootDir);
@@ -21,9 +24,11 @@ export function loadLocalConfig(rootDir) {
     return {
       agyBin: typeof parsed.agyBin === 'string' ? parsed.agyBin.trim() : '',
       model: typeof parsed.model === 'string' ? parsed.model.trim() : '',
+      sttMode: ALLOWED_STT_MODES.has(parsed.sttMode) ? parsed.sttMode : 'auto',
+      chatterFilter: typeof parsed.chatterFilter === 'boolean' ? parsed.chatterFilter : true,
     };
   } catch {
-    return { agyBin: '', model: '' };
+    return { agyBin: '', model: '', sttMode: 'auto', chatterFilter: true };
   }
 }
 
@@ -32,6 +37,8 @@ export function saveLocalConfig(rootDir, patch) {
   const next = {
     agyBin: typeof patch.agyBin === 'string' ? patch.agyBin.trim() : current.agyBin,
     model: typeof patch.model === 'string' ? patch.model.trim() : current.model,
+    sttMode: ALLOWED_STT_MODES.has(patch.sttMode) ? patch.sttMode : current.sttMode,
+    chatterFilter: typeof patch.chatterFilter === 'boolean' ? patch.chatterFilter : current.chatterFilter,
   };
   fs.writeFileSync(getConfigPath(rootDir), JSON.stringify(next, null, 2) + '\n', 'utf8');
   return next;
@@ -118,9 +125,10 @@ export async function resolveAgyBinary(rootDir, overrideBin = '') {
 
 export async function checkSetupStatus({ rootDir, port, agyBridge, session }) {
   const cfg = loadLocalConfig(rootDir);
-  const [agyBinInfo, ffmpegPath] = await Promise.all([
+  const [agyBinInfo, ffmpegPath, sttInfo] = await Promise.all([
     resolveAgyBinary(rootDir),
     whichCmd('ffmpeg'),
+    detectLocalStt(),
   ]);
 
   const agyStatus = session.state.agyStatus || {};
@@ -136,6 +144,11 @@ export async function checkSetupStatus({ rootDir, port, agyBridge, session }) {
     agyError: agyStatus.lastError || agyBinInfo.error || null,
     ffmpegFound: Boolean(ffmpegPath),
     ffmpegPath: ffmpegPath || '',
+    sttFound: Boolean(sttInfo.found),
+    sttBackend: sttInfo.backend || 'none',
+    sttPath: sttInfo.path || '',
+    sttMode: cfg.sttMode || 'auto',
+    chatterFilter: cfg.chatterFilter !== false,
     model: agyBridge.model,
     configuredAgyBin: cfg.agyBin || '',
     mcpUrl: `http://127.0.0.1:${port}/mcp`,

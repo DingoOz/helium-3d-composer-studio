@@ -2,6 +2,12 @@
 import { StudioAudioEngine } from './audioEngine.js';
 import { StudioVisualizer } from './visualizer.js';
 import { StudioEars } from './ears.js';
+import { StudioDrawer } from './studioDrawer.js';
+import {
+  downloadMidiFile,
+  exportStereoWavMixdown,
+  exportIndividualStemsZip,
+} from './wavExporter.js';
 
 const canvas = document.getElementById('scene-canvas');
 const audioUnlockBtn = document.getElementById('audio-unlock-btn');
@@ -16,12 +22,19 @@ const btnUndo = document.getElementById('btn-undo');
 const btnRedo = document.getElementById('btn-redo');
 const btnSaveTake = document.getElementById('btn-save-take');
 const takesSelect = document.getElementById('takes-select');
+const quantizeSelect = document.getElementById('quantize-select');
+const presetSelect = document.getElementById('preset-select');
+const exportSelect = document.getElementById('export-select');
+const projectFileInput = document.getElementById('project-file-input');
+const btnDrawer = document.getElementById('btn-drawer');
+const studioDrawerEl = document.getElementById('studio-drawer');
 const btnJson = document.getElementById('btn-json');
 const btnProject = document.getElementById('btn-project');
 const btnSetup = document.getElementById('btn-setup');
 const btnClear = document.getElementById('btn-clear');
 const btnMic = document.getElementById('btn-mic');
 const btnHum = document.getElementById('btn-hum');
+const btnVocal = document.getElementById('btn-vocal');
 const modelSelect = document.getElementById('model-select');
 const midiSelect = document.getElementById('midi-select');
 const promptForm = document.getElementById('prompt-form');
@@ -30,6 +43,7 @@ const interimCaption = document.getElementById('interim-caption');
 const statusPill = document.getElementById('status-pill');
 const statusDot = document.getElementById('status-dot');
 const statusText = document.getElementById('status-text');
+const quantizeBadge = document.getElementById('quantize-badge');
 
 // Setup modal elements
 const setupModal = document.getElementById('setup-modal');
@@ -38,6 +52,8 @@ const setupSkipBtn = document.getElementById('setup-skip-btn');
 const setupForm = document.getElementById('setup-form');
 const setupAgyBinInput = document.getElementById('setup-agy-bin');
 const setupModelSelect = document.getElementById('setup-model');
+const setupSttModeSelect = document.getElementById('setup-stt-mode');
+const setupChatterCheckbox = document.getElementById('setup-chatter-filter');
 const setupConnectBtn = document.getElementById('setup-connect-btn');
 const setupErrorBox = document.getElementById('setup-error-box');
 const chkAgyDot = document.getElementById('chk-agy-dot');
@@ -46,17 +62,45 @@ const chkConnDot = document.getElementById('chk-conn-dot');
 const chkConnDetail = document.getElementById('chk-conn-detail');
 const chkFfmpegDot = document.getElementById('chk-ffmpeg-dot');
 const chkFfmpegDetail = document.getElementById('chk-ffmpeg-detail');
+const chkSttDot = document.getElementById('chk-stt-dot');
+const chkSttDetail = document.getElementById('chk-stt-detail');
 
 let setupDismissed = false;
+let liveToolSteps = [];
 
 let state = null;
 let audioUnlocked = false;
 const bootTime = performance.now();
 
 const visualizer = new StudioVisualizer(canvas);
+const drawer = new StudioDrawer(studioDrawerEl, {
+  onDirectTool: (tool, args) => {
+    ensureAudioUnlocked();
+    sendWs({ type: 'direct_tool', tool, args });
+  },
+  onLoadDrumSample: async (midi, buf) => {
+    await ensureAudioUnlocked();
+    await audio.loadDrumSample(midi, buf);
+  },
+});
+
 const audio = new StudioAudioEngine({
   onNoteTriggered: (track, note) => {
     visualizer.spawnNoteBlock(track, note);
+  },
+  onQuantizeState: ({ pending, mode, beatsUntilCommit }) => {
+    if (pending) {
+      quantizeBadge.textContent = `⏱ ${mode} (${Math.ceil(beatsUntilCommit)}b)`;
+      quantizeBadge.classList.remove('hidden');
+    } else {
+      quantizeBadge.classList.add('hidden');
+    }
+  },
+  onSectionAdvance: (nextSection) => {
+    sendWs({ type: 'section_advance', nextSection });
+  },
+  onBarTick: (pos) => {
+    drawer.highlightPlaybackPosition(pos);
   },
 });
 
@@ -120,6 +164,7 @@ function connectWs() {
       renderSessionHeader();
       renderHistoryControls();
       renderTracks();
+      drawer.updateState(state);
       renderStreamLog(state.streamLog || []);
       updateStatusPill();
     } else if (msg.type === 'stream') {
@@ -128,7 +173,12 @@ function connectWs() {
       updateStreamCard(msg.data);
     } else if (msg.type === 'agy_status') {
       if (state) state.agyStatus = msg.data;
+      if (!msg.data?.thinking) liveToolSteps = [];
       updateStatusPill();
+    } else if (msg.type === 'agy_step') {
+      handleAgyStep(msg.data);
+    } else if (msg.type === 'export_request') {
+      handleExportAction(msg.data?.format || 'all', msg.data?.loops || 1);
     } else if (msg.type === 'error') {
       interimCaption.textContent = `Error: ${msg.error}`;
       setTimeout(() => {
@@ -314,9 +364,40 @@ function renderTracks() {
   }
 }
 
+function handleAgyStep(step) {
+  if (!step) return;
+  if (step.phase === 'tool_start' && step.toolName) {
+    if (!liveToolSteps.includes(step.toolName)) liveToolSteps.push(step.toolName);
+    if (step.streamEntryId) {
+      const card = jsonLog.querySelector(`[data-entry-id="${step.streamEntryId}"]`);
+      if (card) {
+        let pills = card.querySelector('.live-step-pills');
+        if (!pills) {
+          pills = document.createElement('div');
+          pills.className = 'live-step-pills';
+          card.appendChild(pills);
+        }
+        pills.innerHTML = liveToolSteps
+          .map((t) => `<span class="step-pill">⚡ Calling ${escapeHtml(t)}…</span>`)
+          .join('');
+      }
+    }
+  } else if (step.phase === 'turn_done') {
+    liveToolSteps = [];
+    jsonLog.querySelectorAll('.live-step-pills').forEach((el) => el.remove());
+  }
+  updateStatusPill();
+}
+
 function updateStatusPill() {
   const agy = state?.agyStatus || {};
   statusDot.className = 'status-dot';
+
+  if (ears.vocalActive) {
+    statusDot.classList.add('thinking');
+    statusText.textContent = '🎤 Recording vocal audio take — synced to loop';
+    return;
+  }
 
   if (ears.humActive) {
     statusDot.classList.add('thinking');
@@ -326,7 +407,11 @@ function updateStatusPill() {
 
   if (agy.thinking) {
     statusDot.classList.add('thinking');
-    statusText.textContent = `Helium (${agy.model || 'gemini-helium-low'}) composing…`;
+    const stepText =
+      liveToolSteps.length > 0
+        ? liveToolSteps.map((t) => `Calling ${t}…`).join(' → ')
+        : `Helium (${agy.model || 'gemini-helium-low'}) composing…`;
+    statusText.textContent = stepText;
   } else if (agy.connected) {
     statusDot.classList.add('connected');
     const micLabel = ears.speechActive ? ' · 🎙 Listening' : '';
@@ -389,6 +474,29 @@ const ears = new StudioEars({
       if (interimCaption.textContent.startsWith('Sending')) interimCaption.textContent = '';
     }, 3500);
   },
+  onVocalStatus: (active, label) => {
+    btnVocal.classList.toggle('live', active);
+    btnVocal.textContent = active ? '⏹ Stop Vocal' : '🎤 Vocal';
+    if (label) interimCaption.textContent = label;
+    updateStatusPill();
+  },
+  onVocalFinished: async (blob, { bars }) => {
+    try {
+      interimCaption.textContent = '🎤 Aligning vocal take to loop…';
+      await audio.setVocalAudioBlob(blob, { bars, latencyCompMs: 45 });
+      sendWs({
+        type: 'direct_tool',
+        tool: 'vocals_register_take',
+        args: { bars, latencyCompMs: 45 },
+      });
+      interimCaption.textContent = `🎤 Vocal take (${bars} bars) looping live with FX rack!`;
+      setTimeout(() => {
+        if (interimCaption.textContent.startsWith('🎤')) interimCaption.textContent = '';
+      }, 4000);
+    } catch (err) {
+      interimCaption.textContent = `Vocal decode error: ${err.message}`;
+    }
+  },
 });
 
 btnMic.addEventListener('click', async () => {
@@ -406,6 +514,129 @@ btnHum.addEventListener('click', async () => {
   } catch (err) {
     interimCaption.textContent = `Mic error: ${err.message}`;
   }
+});
+
+btnVocal.addEventListener('click', async () => {
+  await ensureAudioUnlocked();
+  if (ears.vocalActive) {
+    ears.stopVocalCapture(true);
+    return;
+  }
+  try {
+    const bars = state?.bars || 4;
+    await ears.prepareVocalStream();
+    if (!state?.playing) {
+      sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
+    }
+    interimCaption.textContent = `🎤 Count-in (1 bar) before ${bars}-bar vocal take…`;
+    audio.scheduleCountInAndRecord((bpm) => {
+      ears.startVocalCapture({ bars, bpm }).catch((err) => {
+        interimCaption.textContent = `Vocal mic error: ${err.message}`;
+      });
+    });
+  } catch (err) {
+    interimCaption.textContent = `Vocal mic error: ${err.message}`;
+  }
+});
+
+quantizeSelect.addEventListener('change', () => {
+  audio.setQuantization(quantizeSelect.value);
+});
+
+async function loadStarterPresetsList() {
+  try {
+    const res = await fetch('/api/presets').then((r) => r.json());
+    presetSelect.innerHTML = '<option value="">✨ Presets</option>';
+    for (const p of res.presets || []) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `${p.name} (${p.bpm} BPM)`;
+      presetSelect.appendChild(opt);
+    }
+  } catch {}
+}
+
+presetSelect.addEventListener('change', async () => {
+  const id = presetSelect.value;
+  if (!id) return;
+  await ensureAudioUnlocked();
+  try {
+    await fetch(`/api/presets/${encodeURIComponent(id)}`, { method: 'POST' });
+  } finally {
+    presetSelect.value = '';
+  }
+});
+
+async function handleExportAction(action, loops = 1) {
+  if (!state) return;
+  try {
+    if (action === 'midi') {
+      downloadMidiFile(loops);
+      interimCaption.textContent = '⬇ Downloaded Standard MIDI (.mid)';
+    } else if (action === 'wav') {
+      interimCaption.textContent = '⏳ Rendering stereo WAV mixdown…';
+      await exportStereoWavMixdown(state, audio, loops);
+      interimCaption.textContent = '⬇ Downloaded Stereo Mixdown (.wav)';
+    } else if (action === 'stems') {
+      interimCaption.textContent = '⏳ Rendering individual WAV stems…';
+      const names = await exportIndividualStemsZip(state, audio, loops);
+      interimCaption.textContent = `⬇ Downloaded ${names.length} stems (.zip)`;
+    } else if (action === 'all') {
+      downloadMidiFile(loops);
+      interimCaption.textContent = '⏳ Rendering stereo WAV + stems…';
+      await exportStereoWavMixdown(state, audio, loops);
+      await exportIndividualStemsZip(state, audio, loops);
+      interimCaption.textContent = '⬇ Exported MIDI, stereo WAV, and stems!';
+    } else if (action === 'save_json') {
+      const a = document.createElement('a');
+      a.href = '/api/session/export';
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 300);
+      interimCaption.textContent = '⬇ Saved portable .helium.json project';
+    } else if (action === 'load_json') {
+      projectFileInput.click();
+      return;
+    }
+    setTimeout(() => {
+      if (interimCaption.textContent.startsWith('⬇')) interimCaption.textContent = '';
+    }, 3500);
+  } catch (err) {
+    interimCaption.textContent = `Export error: ${err.message}`;
+  }
+}
+
+exportSelect.addEventListener('change', async () => {
+  const action = exportSelect.value;
+  exportSelect.value = '';
+  if (!action) return;
+  await handleExportAction(action, 1);
+});
+
+projectFileInput.addEventListener('change', async () => {
+  const file = projectFileInput.files?.[0];
+  projectFileInput.value = '';
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const resp = await fetch('/api/session/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: text,
+    });
+    const res = await resp.json();
+    interimCaption.textContent = res.ok
+      ? `📂 Loaded project: ${res.session} (${res.bpm} BPM)`
+      : `Import error: ${res.error}`;
+  } catch (err) {
+    interimCaption.textContent = `Import error: ${err.message}`;
+  }
+});
+
+btnDrawer.addEventListener('click', () => {
+  const open = drawer.toggle();
+  btnDrawer.classList.toggle('active', open);
 });
 
 promptForm.addEventListener('submit', async (e) => {
@@ -510,6 +741,18 @@ function renderSetupStatus(info) {
     ? `Installed: ${info.ffmpegPath}`
     : 'Not found — 🎵 Hum and text prompts still work; install ffmpeg for 🎙 Talk mic';
 
+  chkSttDot.className = `chk-dot ${info.sttFound ? 'ok' : 'warn'}`;
+  chkSttDetail.textContent = info.sttFound
+    ? `Detected (${info.sttBackend}): ${info.sttPath}`
+    : 'Not installed — seamlessly using Native Gemini Helium Audio listening';
+
+  if (info.sttMode && setupSttModeSelect) {
+    setupSttModeSelect.value = info.sttMode;
+  }
+  if (typeof info.chatterFilter === 'boolean' && setupChatterCheckbox) {
+    setupChatterCheckbox.checked = info.chatterFilter;
+  }
+
   if (info.agyError && !info.agyConnected) {
     setupErrorBox.textContent = info.agyError;
     setupErrorBox.classList.remove('hidden');
@@ -569,6 +812,8 @@ setupForm.addEventListener('submit', async (e) => {
       body: JSON.stringify({
         agyBin: setupAgyBinInput.value.trim(),
         model: setupModelSelect.value,
+        sttMode: setupSttModeSelect?.value || 'auto',
+        chatterFilter: setupChatterCheckbox ? setupChatterCheckbox.checked : true,
       }),
     });
     const data = await resp.json();
@@ -630,6 +875,10 @@ window.addEventListener('keydown', async (e) => {
     btnMic.click();
   } else if (e.key.toLowerCase() === 'h') {
     btnHum.click();
+  } else if (e.key.toLowerCase() === 'v') {
+    btnVocal.click();
+  } else if (e.key.toLowerCase() === 'd') {
+    btnDrawer.click();
   }
 });
 
@@ -642,6 +891,7 @@ function animate() {
 }
 
 connectWs();
+loadStarterPresetsList();
 animate();
 // Check local agy CLI health shortly after load (gives agy ~2.5s to finish initial handshake)
 setTimeout(() => refreshSetupStatus({ autoOpenIfNeeded: true }), 2600);

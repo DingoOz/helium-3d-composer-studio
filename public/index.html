@@ -30,6 +30,25 @@
           <select id="takes-select" class="pill-select" title="Restore a saved named Take">
             <option value="">Takes (0)</option>
           </select>
+          <select id="quantize-select" class="pill-select" title="Launch Quantization for chord/style transitions">
+            <option value="bar">Sync: Next Bar</option>
+            <option value="beat">Sync: Next Beat</option>
+            <option value="loop">Sync: Next Loop</option>
+            <option value="instant">Sync: Instant</option>
+          </select>
+          <select id="preset-select" class="pill-select" title="Launch a Starter Jam Preset">
+            <option value="">✨ Presets</option>
+          </select>
+          <select id="export-select" class="pill-select" title="Export MIDI / WAV / Stems or Save/Load .helium.json">
+            <option value="">⬇ Export / Project</option>
+            <option value="midi">Export Standard MIDI (.mid)</option>
+            <option value="wav">Export Stereo Mixdown (.wav)</option>
+            <option value="stems">Export Individual Stems (.zip)</option>
+            <option value="save_json">Save Project (.helium.json)</option>
+            <option value="load_json">Load Project (.helium.json)…</option>
+          </select>
+          <input id="project-file-input" type="file" accept=".json,.helium.json" class="hidden" />
+          <button id="btn-drawer" class="pill-btn" title="Toggle Studio Mixer & Piano Roll Drawer (D)">🎛 Studio</button>
           <select id="model-select" class="pill-select" title="Gemini Helium Thinking Level (unmodified agy)">
             <option value="gemini-helium-low">gemini-helium-low (Fastest)</option>
             <option value="gemini-helium-medium">gemini-helium-medium</option>
@@ -82,6 +101,9 @@
             <button type="button" id="btn-hum" class="mic-btn" title="Toggle Hum/Sing Pitch Capture (H)">
               🎵 Hum
             </button>
+            <button type="button" id="btn-vocal" class="mic-btn" title="Record loop-aligned vocal audio take with 1-bar count-in (V)">
+              🎤 Vocal
+            </button>
             <input
               id="prompt-input"
               type="text"
@@ -95,8 +117,40 @@
         <div id="status-pill" class="status-pill" title="Click to toggle Projection Mode (F)">
           <span id="status-dot" class="status-dot"></span>
           <span id="status-text">Connecting to agy (gemini-helium-low)…</span>
+          <span id="quantize-badge" class="quantize-badge hidden"></span>
         </div>
       </footer>
+
+      <!-- Slide-up Studio Drawer (hidden by default & hidden in Projection Mode) -->
+      <section id="studio-drawer" class="studio-drawer hidden" aria-label="Studio Mixer and Piano Roll">
+        <div class="drawer-topbar">
+          <div class="drawer-tabs">
+            <button type="button" class="sec-pill active" data-drawer-tab="mixer">🎚 Mixer</button>
+            <button type="button" class="sec-pill" data-drawer-tab="pianoroll">🎹 Piano Roll</button>
+          </div>
+          <div id="drawer-section-bar" class="drawer-section-bar"></div>
+          <button type="button" id="drawer-close-btn" class="mute-btn" title="Close Studio Drawer (D)">✕</button>
+        </div>
+
+        <div id="drawer-chord-strip" class="drawer-chord-strip"></div>
+
+        <div id="drawer-mixer" class="drawer-mixer"></div>
+
+        <div id="drawer-pianoroll" class="drawer-pianoroll hidden">
+          <div class="pr-toolbar">
+            <select id="pr-track-select" class="pill-select"></select>
+            <span id="pr-selected-label" class="pr-hint">Click any note bar to shift pitch, resize, or delete</span>
+            <div class="pr-actions">
+              <button type="button" id="pr-pitch-up" class="sec-pill">▲ +1st</button>
+              <button type="button" id="pr-pitch-down" class="sec-pill">▼ -1st</button>
+              <button type="button" id="pr-len-plus" class="sec-pill">+1/16</button>
+              <button type="button" id="pr-len-minus" class="sec-pill">-1/16</button>
+              <button type="button" id="pr-delete-note" class="sec-pill danger">Delete</button>
+            </div>
+          </div>
+          <div id="pr-grid" class="pr-grid"></div>
+        </div>
+      </section>
     </div>
 
     <!-- Initial Setup / Link Local agy CLI Modal (auto-opens only if agy isn't linked) -->
@@ -136,6 +190,13 @@
               <div id="chk-ffmpeg-detail" class="check-detail">Checking…</div>
             </div>
           </div>
+          <div class="check-row">
+            <span id="chk-stt-dot" class="chk-dot"></span>
+            <div class="check-info">
+              <div class="check-title">Local Fast STT (<code>whisper.cpp</code> / <code>faster-whisper</code> / <code>voxtype</code>)</div>
+              <div id="chk-stt-detail" class="check-detail">Checking…</div>
+            </div>
+          </div>
         </div>
 
         <div id="setup-error-box" class="setup-error hidden"></div>
@@ -159,6 +220,20 @@
               <option value="gemini-helium-high">gemini-helium-high</option>
               <option value="gemini-helium-xhigh">gemini-helium-xhigh</option>
             </select>
+          </label>
+
+          <label class="setup-label">
+            <span>Voice Transcription Engine</span>
+            <select id="setup-stt-mode">
+              <option value="auto">Auto (Local Fast STT if installed, else Native Helium Audio)</option>
+              <option value="local">Local Fast STT Only (whisper.cpp / faster-whisper / voxtype)</option>
+              <option value="native">Native Gemini Helium Audio Listening</option>
+            </select>
+          </label>
+
+          <label class="setup-checkbox">
+            <input id="setup-chatter-filter" type="checkbox" checked />
+            <span>Pre-filter casual chatter locally ("Nice.", "That's sick.") to skip agy latency</span>
           </label>
 
           <div class="setup-steps">

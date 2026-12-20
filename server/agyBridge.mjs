@@ -12,12 +12,101 @@ const ALLOWED_MODELS = new Set([
   'gemini-helium-xhigh',
 ]);
 
+// Musical keywords that must NEVER be dropped as casual chatter
+const MUSICAL_INTENT_RE =
+  /\b(chord|chords|bass|bassline|drum|drums|kick|snare|hat|hihat|arp|arpeggiator|organ|piano|rhodes|pad|strings|lead|synth|vocal|vocals|melody|disco|house|funk|synthwave|ambient|techno|lofi|lo-fi|bpm|tempo|faster|slower|key|minor|major|bar|bars|loop|play|pause|stop|mute|unmute|solo|clear|reset|undo|redo|revert|take|version|save|restore|export|midi|wav|stem|stems|swing|groove|humanize|fill|fills|sidechain|pump|pumping|reverb|delay|chorus|filter|cutoff|eq|warmer|brighter|louder|quieter|softer|wider|jazzy|jazzier|voicing|drop|section|intro|verse|chorus|breakdown|outro|arrangement|visual|palette|gold|preset|707|909|slap|juno|dm\d|am\d|fm\d|gm\d|cm\d|maj\d|sus\d)\b/i;
+
+const CHATTER_PHRASES = new Set([
+  'nice',
+  'very nice',
+  'so nice',
+  'cool',
+  'so cool',
+  'very cool',
+  'sick',
+  'thats sick',
+  "that's sick",
+  'so sick',
+  'whoa',
+  'woah',
+  'wow',
+  'oh wow',
+  'yeah',
+  'yep',
+  'yup',
+  'yes',
+  'nah',
+  'nope',
+  'ok',
+  'okay',
+  'alright',
+  'all right',
+  'awesome',
+  'amazing',
+  'fire',
+  'dope',
+  'sweet',
+  'love it',
+  'love that',
+  'i love it',
+  'sounds good',
+  'sounds great',
+  'oh yeah',
+  'hell yeah',
+  'lets go',
+  "let's go",
+  'hold on',
+  'one sec',
+  'wait',
+  'wait a sec',
+  'haha',
+  'hahaha',
+  'lol',
+  'hmm',
+  'hm',
+  'uh',
+  'um',
+  'oh',
+  'ooh',
+  'ayy',
+  'aye',
+  'thank you',
+  'thanks',
+]);
+
+export function isCasualChatter(transcript) {
+  const raw = String(transcript || '').trim();
+  if (!raw) return true;
+  if (MUSICAL_INTENT_RE.test(raw)) return false;
+
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[.,!?;:"'’—–-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return true;
+  const words = cleaned.split(' ');
+  if (words.length > 4) return false;
+  if (CHATTER_PHRASES.has(cleaned)) return true;
+
+  // Check apostrophe-preserving form too
+  const withApos = raw
+    .toLowerCase()
+    .replace(/[.,!?;:"—–-]+/g, '')
+    .replace(/’/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+  return CHATTER_PHRASES.has(withApos);
+}
+
 export class AgyBridge {
-  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy' } = {}) {
+  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy', chatterFilter = true } = {}) {
     this.session = session;
     this.cwd = cwd;
     this.agyBin = agyBin || 'agy';
     this.model = ALLOWED_MODELS.has(model) ? model : 'gemini-helium-low';
+    this.chatterFilter = chatterFilter !== false;
     this.proc = null;
     this.queue = [];
     this.inFlight = null;
@@ -136,15 +225,23 @@ export class AgyBridge {
     this.session.setAgyStatus({ connected: false, thinking: false });
   }
 
-  configure({ agyBin, model } = {}) {
-    if (typeof agyBin === 'string' && agyBin.trim()) {
+  configure({ agyBin, model, chatterFilter } = {}) {
+    let needsRestart = false;
+    if (typeof chatterFilter === 'boolean') {
+      this.chatterFilter = chatterFilter;
+    }
+    if (typeof agyBin === 'string' && agyBin.trim() && agyBin.trim() !== this.agyBin) {
       this.agyBin = agyBin.trim();
+      needsRestart = true;
     }
-    if (model && ALLOWED_MODELS.has(model)) {
+    if (model && ALLOWED_MODELS.has(model) && model !== this.model) {
       this.model = model;
+      needsRestart = true;
     }
-    this.stop();
-    this.start();
+    if (needsRestart || !this.proc) {
+      this.stop();
+      this.start();
+    }
   }
 
   setModel(newModel) {
@@ -185,8 +282,53 @@ export class AgyBridge {
 
     if (msg.event === 'step_update') {
       const su = msg.step_update || {};
+      const streamEntryId = this.inFlight?.streamEntryId || null;
+
       if (su.step_type === 'agent_response' && su.text_delta && this.inFlight) {
         this.inFlight.responseText += su.text_delta;
+        this.session.emitAgyStep?.({
+          streamEntryId,
+          phase: 'text_delta',
+          textDelta: su.text_delta,
+        });
+        return;
+      }
+
+      const rawToolName =
+        su.tool_name ||
+        su.tool?.name ||
+        su.function_call?.name ||
+        su.call?.name ||
+        su.name ||
+        '';
+      const stepType = String(su.step_type || su.type || '').toLowerCase();
+      const status = String(su.status || '').toLowerCase();
+
+      if (rawToolName || stepType.includes('tool') || stepType.includes('mcp') || stepType.includes('call')) {
+        const cleanTool = String(rawToolName)
+          .replace(/^mcp__[^_]+__/, '')
+          .replace(/^helium-daw[._/-]/, '');
+        const isDone =
+          status === 'done' ||
+          status === 'completed' ||
+          status === 'complete' ||
+          status === 'error' ||
+          stepType.includes('result') ||
+          stepType.includes('done');
+        const phase = isDone ? 'tool_done' : 'tool_start';
+        const label = cleanTool || stepType || 'tool';
+        if (this.inFlight) {
+          this.inFlight.activeTools = this.inFlight.activeTools || [];
+          if (!isDone && !this.inFlight.activeTools.includes(label)) {
+            this.inFlight.activeTools.push(label);
+          }
+        }
+        this.session.emitAgyStep?.({
+          streamEntryId,
+          phase,
+          toolName: label,
+          status: status || (isDone ? 'done' : 'running'),
+        });
       }
       return;
     }
@@ -195,11 +337,17 @@ export class AgyBridge {
       const res = msg.result || {};
       const active = this.inFlight;
       this.inFlight = null;
+      this.session.setActivePromptEventId?.(null);
       this.session.setAgyStatus({
         thinking: false,
+        activeTools: [],
         lastError: res.status === 'ERROR' ? res.error || 'Turn error' : null,
       });
       if (active) {
+        this.session.emitAgyStep?.({
+          streamEntryId: active.streamEntryId,
+          phase: 'turn_done',
+        });
         const finalText = (res.response || active.responseText || '').trim();
         if (active.streamEntryId && finalText) {
           const m = finalText.match(/Transcript:\s*"([^"]+)"/i);
@@ -254,6 +402,22 @@ export class AgyBridge {
   }
 
   sendVoicePrompt(transcript, { source = 'voice_engine', humNotes = null } = {}) {
+    // Issue #2: Fast local chatter pre-filter (0ms queue delay, zero agy tokens)
+    if (!humNotes && this.chatterFilter && isCasualChatter(transcript)) {
+      this.session.logStreamEvent({
+        event: 'voice.prompt',
+        inst: source,
+        transcript: String(transcript || '').trim() || '(silence)',
+        intent: { action: 'chatter.ignored' },
+      });
+      return Promise.resolve({
+        response: `Transcript: "${String(transcript || '').trim()}" | chatter`,
+        filtered: true,
+        durationSeconds: 0,
+        usage: null,
+      });
+    }
+
     if (!this.proc) {
       this.start();
     }
@@ -298,8 +462,9 @@ export class AgyBridge {
     }
 
     const next = this.queue.shift();
-    this.inFlight = { ...next, responseText: '' };
-    this.session.setAgyStatus({ thinking: true });
+    this.inFlight = { ...next, responseText: '', activeTools: [] };
+    this.session.setActivePromptEventId?.(next.streamEntryId || null);
+    this.session.setAgyStatus({ thinking: true, activeTools: [] });
 
     const payload = JSON.stringify({
       event: 'user',

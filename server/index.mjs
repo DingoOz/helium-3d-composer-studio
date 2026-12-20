@@ -9,6 +9,9 @@ import { WebSocketServer } from 'ws';
 import { StudioSession } from './session.mjs';
 import { handleMcpRequest, executeDawTool } from './mcp.mjs';
 import { AgyBridge } from './agyBridge.mjs';
+import { detectLocalStt, transcribeLocalAudio } from './stt.mjs';
+import { exportSessionToMidi } from './midiExport.mjs';
+import { listStarterPresets } from './presets.mjs';
 import {
   resolveAgyBinary,
   checkSetupStatus,
@@ -22,14 +25,19 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const VOICE_TMP_DIR = path.join(ROOT_DIR, '.voice_tmp');
+const SESSIONS_DIR = path.join(ROOT_DIR, '.studio-sessions');
+const AUTOSAVE_FILE = path.join(SESSIONS_DIR, 'latest.helium.json');
 const THREE_BUILD_DIR = path.join(ROOT_DIR, 'node_modules', 'three', 'build');
 
 fs.mkdirSync(VOICE_TMP_DIR, { recursive: true });
+fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 
 const PORT = Number(process.env.PORT || 4321);
 const HOST = process.env.HOST || '127.0.0.1';
 const localCfg = loadLocalConfig(ROOT_DIR);
 const DEFAULT_MODEL = process.env.HELIUM_MODEL || localCfg.model || 'gemini-helium-low';
+let currentSttMode = process.env.HELIUM_STT_MODE || localCfg.sttMode || 'auto';
+let cachedSttInfo = null;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -42,7 +50,15 @@ const MIME_TYPES = {
 };
 
 const session = new StudioSession();
-const agyBridge = new AgyBridge(session, { cwd: ROOT_DIR, model: DEFAULT_MODEL });
+session.enableAutoSave(AUTOSAVE_FILE);
+if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE) {
+  session.restoreAutoSave(AUTOSAVE_FILE);
+}
+const agyBridge = new AgyBridge(session, {
+  cwd: ROOT_DIR,
+  model: DEFAULT_MODEL,
+  chatterFilter: localCfg.chatterFilter !== false,
+});
 
 function serveFile(res, filePath) {
   fs.readFile(filePath, (err, data) => {
@@ -88,14 +104,21 @@ const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk.toString();
     try {
-      const { agyBin = '', model } = JSON.parse(body || '{}');
-      saveLocalConfig(ROOT_DIR, {
+      const { agyBin = '', model, sttMode, chatterFilter } = JSON.parse(body || '{}');
+      const saved = saveLocalConfig(ROOT_DIR, {
         agyBin: String(agyBin || '').trim(),
         ...(model ? { model: String(model).trim() } : {}),
+        ...(sttMode ? { sttMode: String(sttMode).trim() } : {}),
+        ...(typeof chatterFilter === 'boolean' ? { chatterFilter } : {}),
       });
+      currentSttMode = saved.sttMode || 'auto';
       const resolved = await resolveAgyBinary(ROOT_DIR, String(agyBin || '').trim());
       if (resolved.found) {
-        agyBridge.configure({ agyBin: resolved.path, model });
+        agyBridge.configure({
+          agyBin: resolved.path,
+          model,
+          chatterFilter: saved.chatterFilter,
+        });
         await Promise.race([
           agyBridge.readyPromise,
           new Promise((r) => setTimeout(r, 8000)),
@@ -121,6 +144,69 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/state' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(session.getSnapshot()));
+    return;
+  }
+
+  // Export Standard MIDI File (.mid) (#11)
+  if (url.pathname === '/api/export/midi' && req.method === 'GET') {
+    const loops = Number(url.searchParams.get('loops') || 1);
+    const midiBuf = exportSessionToMidi(session.state, { loops });
+    const slug = `${session.state.session}-${session.state.style}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    res.writeHead(200, {
+      'Content-Type': 'audio/midi',
+      'Content-Disposition': `attachment; filename="helium-${slug || 'jam'}.mid"`,
+      'Content-Length': String(midiBuf.length),
+    });
+    res.end(midiBuf);
+    return;
+  }
+
+  // Portable .helium.json session export & import (#14)
+  if (url.pathname === '/api/session/export' && req.method === 'GET') {
+    const project = session.exportProjectJson();
+    const body = JSON.stringify(project, null, 2);
+    const slug = `${session.state.session}-${session.state.style}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${slug || 'studio'}.helium.json"`,
+    });
+    res.end(body);
+    return;
+  }
+
+  if (url.pathname === '/api/session/import' && req.method === 'POST') {
+    let body = '';
+    for await (const chunk of req) body += chunk.toString();
+    try {
+      const payload = JSON.parse(body || '{}');
+      const result = session.importProjectJson(payload);
+      res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // Curated Starter Jam Presets (#14)
+  if (url.pathname === '/api/presets' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, presets: listStarterPresets() }));
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/presets/') && req.method === 'POST') {
+    const presetId = decodeURIComponent(url.pathname.slice('/api/presets/'.length));
+    const result = session.loadPreset(presetId);
+    res.writeHead(result.ok ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(result));
     return;
   }
 
@@ -179,6 +265,43 @@ const server = http.createServer(async (req, res) => {
           }
         })
         .catch(() => {});
+
+      // Issue #1: Optional Local Fast STT -> single-turn text prompt into agy (with graceful native fallback)
+      if (currentSttMode !== 'native') {
+        if (!cachedSttInfo) cachedSttInfo = await detectLocalStt();
+        if (cachedSttInfo.found) {
+          const localRes = await transcribeLocalAudio(wavPath, cachedSttInfo);
+          if (localRes.ok) {
+            if (!localRes.text) {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  response: 'Transcript: "(no speech detected)" | chatter',
+                  filtered: true,
+                  sttBackend: localRes.backend,
+                  sttMs: localRes.durationMs,
+                }),
+              );
+              return;
+            }
+            const promptRes = await agyBridge.sendVoicePrompt(localRes.text, {
+              source: `local_stt:${localRes.backend}`,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                transcript: localRes.text,
+                sttBackend: localRes.backend,
+                sttMs: localRes.durationMs,
+                ...promptRes,
+              }),
+            );
+            return;
+          }
+        }
+      }
 
       const result = await agyBridge.sendVoiceAudio(wavPath, { durationMs });
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -251,6 +374,8 @@ session.on('state', (snapshot) => broadcast({ type: 'state', data: snapshot }));
 session.on('stream', (event) => broadcast({ type: 'stream', data: event }));
 session.on('stream_update', (event) => broadcast({ type: 'stream_update', data: event }));
 session.on('agy_status', (status) => broadcast({ type: 'agy_status', data: status }));
+session.on('agy_step', (step) => broadcast({ type: 'agy_step', data: step }));
+session.on('export_request', (reqInfo) => broadcast({ type: 'export_request', data: reqInfo }));
 
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify({ type: 'state', data: session.getSnapshot() }));
@@ -291,12 +416,19 @@ wss.on('connection', (ws) => {
         ws.send(JSON.stringify({ type: 'error', error: err.message }));
       }
     } else if (msg.type === 'direct_tool') {
-      // Direct manual UI controls (play/pause, mute, BPM, clear)
+      // Direct manual UI controls (play/pause, mute, BPM, clear, mixer, piano roll, sections)
       try {
         executeDawTool(session, msg.tool, msg.args || {});
       } catch (err) {
         ws.send(JSON.stringify({ type: 'error', error: err.message }));
       }
+    } else if (msg.type === 'section_advance') {
+      // Automatic arrangement playback advance from StudioAudioEngine (#6)
+      try {
+        if (session.state.playMode === 'arrangement' && msg.nextSection) {
+          session.switchSection({ name: msg.nextSection, recordHistory: false });
+        }
+      } catch {}
     }
   });
 });
@@ -324,6 +456,7 @@ server.listen(PORT, HOST, async () => {
 });
 
 function shutdown() {
+  session.saveAutoSaveNow();
   agyBridge.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500);
