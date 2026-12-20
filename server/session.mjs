@@ -26,6 +26,7 @@ const STYLE_PALETTES = {
   ambient: 'purple_blue',
   techno: 'neon_emerald',
   lofi: 'purple_blue',
+  'hip-hop': 'purple_blue',
 };
 
 const VALID_PALETTES = new Set([
@@ -517,6 +518,8 @@ export class StudioSession extends EventEmitter {
       if (this.state.bpm < 126) this.state.bpm = 132;
     } else if (s === 'lofi') {
       this.state.bpm = 86;
+    } else if (s === 'hip-hop') {
+      this.state.bpm = 94;
     }
 
     if (includeDrums) {
@@ -527,6 +530,7 @@ export class StudioSession extends EventEmitter {
         midiChannel: 10,
       });
       drums.muted = false;
+      if (s === 'hip-hop') drums.fx.drumKit = '909';
     }
 
     this.regenerateDerivedTracks();

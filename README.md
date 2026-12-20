@@ -39,6 +39,8 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 4. Open **http://127.0.0.1:4321** in your browser. If `agy` is not found or not signed in yet, an **Initial Setup Screen** will open automatically so you can verify `agy` / `ffmpeg` status or link a custom local `agy` binary path (stored locally in gitignored `.studio-config.json`). You can also reopen it anytime via **⚙ Setup** in the top bar.
 5. Click once to enable Web Audio, and start talking (`M`), humming (`H`), typing, or clicking the quick jam chips.
 
+On first launch the studio starts with **Electric Hip Hop**, a 94 BPM loop in F minor. Existing projects, including saved empty sessions, still restore first. Choose the preset again from the Presets menu, or undo the initial load for a blank canvas.
+
 ## Controls & Keyboard Shortcuts
 
 - `Space` — Play / Pause live loop
