@@ -286,6 +286,7 @@ const server = http.createServer(async (req, res) => {
               return;
             }
             const promptRes = await agyBridge.sendVoicePrompt(localRes.text, {
+              quickVoice: localCfg.quickVoice === true,
               source: `local_stt:${localRes.backend}`,
             });
             res.writeHead(200, { 'Content-Type': 'application/json' });

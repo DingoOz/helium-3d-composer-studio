@@ -26,6 +26,7 @@ export function loadLocalConfig(rootDir) {
       model: typeof parsed.model === 'string' ? parsed.model.trim() : '',
       sttMode: ALLOWED_STT_MODES.has(parsed.sttMode) ? parsed.sttMode : 'auto',
       chatterFilter: typeof parsed.chatterFilter === 'boolean' ? parsed.chatterFilter : true,
+      quickVoice: parsed.quickVoice === true,
     };
   } catch {
     return { agyBin: '', model: '', sttMode: 'auto', chatterFilter: true };
@@ -39,6 +40,7 @@ export function saveLocalConfig(rootDir, patch) {
     model: typeof patch.model === 'string' ? patch.model.trim() : current.model,
     sttMode: ALLOWED_STT_MODES.has(patch.sttMode) ? patch.sttMode : current.sttMode,
     chatterFilter: typeof patch.chatterFilter === 'boolean' ? patch.chatterFilter : current.chatterFilter,
+    ...(current.quickVoice ? { quickVoice: true } : {}),
   };
   fs.writeFileSync(getConfigPath(rootDir), JSON.stringify(next, null, 2) + '\n', 'utf8');
   return next;
