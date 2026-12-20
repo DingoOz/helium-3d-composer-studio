@@ -124,6 +124,19 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
   registerProcessor('helium-command-input', CommandInput);
 }
 
+// A click or a clipped syllable followed by silence can sound like a whole
+// word to the recognizer. Measure active time, not the padded clip length.
+export function hasSustainedInput(levels) {
+  let peak = 0;
+  for (const frame of levels) peak = Math.max(peak, frame.rms);
+  const floor = Math.max(0.002, peak * 0.04);
+  let activeMs = 0;
+  for (const { rms, ms } of levels) {
+    if (rms >= floor) activeMs += ms;
+  }
+  return activeMs >= 160;
+}
+
 // Keep a short lead-in so the first consonant survives speech detection.
 // Pauses finish an utterance, never the microphone session.
 export class SpeechSegments {
@@ -192,6 +205,7 @@ export class StudioEars {
   constructor({
     onVoiceAudio,
     onLevel,
+    onSpeaking,
     onInterim,
     onSpeechStatus,
     onHumNote,
@@ -202,6 +216,7 @@ export class StudioEars {
   }) {
     this.onVoiceAudio = onVoiceAudio || (() => {});
     this.onLevel = onLevel || (() => {});
+    this.onSpeaking = onSpeaking || (() => {});
     this.onInterim = onInterim || (() => {});
     this.onSpeechStatus = onSpeechStatus || (() => {});
     this.onHumNote = onHumNote || (() => {});
@@ -282,6 +297,7 @@ export class StudioEars {
         if (this.listener !== session) return;
         const frames = session.segments.push(data);
         if (frames) this.queueCommand(frames, ctx.sampleRate);
+        this.onSpeaking(session.segments.speaking);
         this.onLevel(session.segments.speaking, this.commands.length);
       };
       session.source = ctx.createMediaStreamSource(stream);
@@ -299,6 +315,7 @@ export class StudioEars {
     const session = this.listener;
     this.listener = null;
     this.speechActive = false;
+    this.onSpeaking(false);
     if (!sendAudio) {
       this.commands.length = 0;
       this.upload?.abort();
@@ -314,6 +331,13 @@ export class StudioEars {
   }
 
   queueCommand(frames, rate) {
+    if (!frames?.length) return;
+    const frameMs = frames[0].length * 1000 / rate;
+    const levels = frames.map((frame) => ({ rms: computeFrameStats(frame).rms, ms: frameMs }));
+    if (!hasSustainedInput(levels)) {
+      this.onInterim('Too little speech. Try the full command again.');
+      return;
+    }
     if (this.commands.length >= 6) {
       this.onInterim('Voice queue full. Please repeat the last command when the queue clears.');
       return;

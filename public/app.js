@@ -605,6 +605,7 @@ function updateStatusPill() {
 
 // Dual-Path Ears (Talk Audio -> Gemini Helium Native Audio + Hum-to-MIDI)
 const ears = new StudioEars({
+  onSpeaking: (speaking) => audio.setSpeechDucking(speaking),
   getBpm: () => state?.bpm || 122,
   onVoiceAudio: async (blob, durationMs, signal) => {
     const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
