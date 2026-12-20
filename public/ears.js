@@ -87,13 +87,41 @@ function pickSupportedRecorderMime() {
   return '';
 }
 
+export function computeFrameStats(buf) {
+  let sumSq = 0;
+  let zeroCrossings = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const v = buf[i];
+    sumSq += v * v;
+    if (i > 0 && ((buf[i - 1] >= 0 && v < 0) || (buf[i - 1] < 0 && v >= 0))) {
+      zeroCrossings++;
+    }
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, buf.length));
+  const zcr = zeroCrossings / Math.max(1, buf.length - 1);
+  // Spoken voice sits in mid ZCR (0.012..0.38) with sustained energy > 0.024
+  const isSpeechFrame = rms > 0.024 && zcr > 0.012 && zcr < 0.38;
+  return { rms, zcr, isSpeechFrame };
+}
+
 export class StudioEars {
-  constructor({ onVoiceAudio, onInterim, onSpeechStatus, onHumNote, onHumFinished, getBpm }) {
+  constructor({
+    onVoiceAudio,
+    onInterim,
+    onSpeechStatus,
+    onHumNote,
+    onHumFinished,
+    onVocalStatus,
+    onVocalFinished,
+    getBpm,
+  }) {
     this.onVoiceAudio = onVoiceAudio || (() => {});
     this.onInterim = onInterim || (() => {});
     this.onSpeechStatus = onSpeechStatus || (() => {});
     this.onHumNote = onHumNote || (() => {});
     this.onHumFinished = onHumFinished || (() => {});
+    this.onVocalStatus = onVocalStatus || (() => {});
+    this.onVocalFinished = onVocalFinished || (() => {});
     this.getBpm = getBpm || (() => 122);
 
     // Talk recording state (universal getUserMedia + MediaRecorder)
@@ -106,7 +134,17 @@ export class StudioEars {
     this.talkRaf = null;
     this.talkStartTime = 0;
     this.heardVoiceInClip = false;
+    this.speechFrames = 0;
+    this.peakRms = 0;
     this.lastVoiceTime = 0;
+
+    // Live vocal take recording state (#10)
+    this.vocalActive = false;
+    this.vocalStream = null;
+    this.vocalRecorder = null;
+    this.vocalChunks = [];
+    this.vocalTimer = null;
+    this.vocalBars = 4;
 
     // Hum pitch capture state
     this.humActive = false;
@@ -169,6 +207,8 @@ export class StudioEars {
     this.speechActive = true;
     this.talkStartTime = performance.now();
     this.heardVoiceInClip = false;
+    this.speechFrames = 0;
+    this.peakRms = 0;
     this.lastVoiceTime = this.talkStartTime;
 
     this.talkRecorder.start(150);
@@ -178,9 +218,7 @@ export class StudioEars {
     const meterLoop = () => {
       if (!this.speechActive) return;
       this.talkAnalyser.getFloatTimeDomainData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-      const rms = Math.sqrt(sum / buf.length);
+      const { rms, isSpeechFrame } = computeFrameStats(buf);
       const now = performance.now();
       const elapsedSec = ((now - this.talkStartTime) / 1000).toFixed(1);
 
@@ -188,10 +226,13 @@ export class StudioEars {
       const meter = '█'.repeat(bars) + '░'.repeat(8 - bars);
       this.onInterim(`🎙 Recording ${elapsedSec}s [${meter}] — pause or press M to send`);
 
-      // Detect active speech above ambient floor
-      if (rms > 0.025) {
-        this.heardVoiceInClip = true;
-        this.lastVoiceTime = now;
+      if (rms > this.peakRms) this.peakRms = rms;
+      if (isSpeechFrame) {
+        this.speechFrames++;
+        if (this.speechFrames >= 3) {
+          this.heardVoiceInClip = true;
+          this.lastVoiceTime = now;
+        }
       }
 
       // Auto-send after 1.35s of silence once speech was detected, or at 10s safety cap
@@ -213,6 +254,7 @@ export class StudioEars {
 
     if (this.talkRaf) cancelAnimationFrame(this.talkRaf);
     const durationMs = Math.max(100, Math.round(performance.now() - this.talkStartTime));
+    const hasSpeech = this.heardVoiceInClip || (this.speechFrames >= 3 && this.peakRms > 0.028);
     const recorder = this.talkRecorder;
     const stream = this.talkStream;
     const ctx = this.talkCtx;
@@ -230,8 +272,17 @@ export class StudioEars {
         stream?.getTracks().forEach((t) => t.stop());
         ctx?.close().catch(() => {});
 
+        // Issue #2: Client-side silence / accidental click gate before upload
+        if (sendAudio && !hasSpeech) {
+          this.onInterim('🎙 Silence / click ignored locally');
+          setTimeout(() => {
+            this.onInterim('');
+          }, 1800);
+          return;
+        }
+
         if (sendAudio && blob.size > 400) {
-          this.onInterim('🎙 Sending voice clip to Gemini Helium…');
+          this.onInterim('🎙 Sending voice clip to studio…');
           this.onVoiceAudio(blob, durationMs);
         } else {
           this.onInterim('');
@@ -361,6 +412,77 @@ export class StudioEars {
     this.capturedNotes = [];
     if (notes.length > 0) {
       this.onHumFinished(notes);
+    }
+  }
+
+  // === LIVE VOCAL AUDIO RECORDING ALIGNED TO LOOP (#10) ===
+
+  async prepareVocalStream() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      throw new Error('Microphone recording is unavailable in this browser.');
+    }
+    if (this.speechActive) this.stopSpeech(false);
+    if (this.humActive) this.stopHum();
+    if (this.vocalStream) return this.vocalStream;
+    this.vocalStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
+    });
+    return this.vocalStream;
+  }
+
+  async startVocalCapture({ bars = 4, bpm = 122 } = {}) {
+    if (this.vocalActive) return;
+    const stream = await this.prepareVocalStream();
+    const mimeType = pickSupportedRecorderMime();
+    this.vocalBars = bars;
+    this.vocalChunks = [];
+    this.vocalRecorder = mimeType
+      ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
+    this.vocalRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) this.vocalChunks.push(e.data);
+    };
+
+    this.vocalActive = true;
+    this.vocalRecorder.start(100);
+    this.onVocalStatus(true, `Recording ${bars}-bar vocal take…`);
+
+    const targetMs = Math.round(bars * 4 * (60 / Math.max(50, bpm)) * 1000) + 120;
+    this.vocalTimer = setTimeout(() => this.stopVocalCapture(true), targetMs);
+  }
+
+  stopVocalCapture(commit = true) {
+    if (!this.vocalActive) return;
+    this.vocalActive = false;
+    if (this.vocalTimer) {
+      clearTimeout(this.vocalTimer);
+      this.vocalTimer = null;
+    }
+
+    const recorder = this.vocalRecorder;
+    const stream = this.vocalStream;
+    const bars = this.vocalBars;
+    this.vocalRecorder = null;
+    this.vocalStream = null;
+    this.onVocalStatus(false, '');
+
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(this.vocalChunks, { type: mimeType });
+        this.vocalChunks = [];
+        stream?.getTracks().forEach((t) => t.stop());
+        if (commit && blob.size > 400) {
+          this.onVocalFinished(blob, { bars });
+        }
+      };
+      try {
+        recorder.stop();
+      } catch {
+        stream?.getTracks().forEach((t) => t.stop());
+      }
+    } else {
+      stream?.getTracks().forEach((t) => t.stop());
     }
   }
 }
