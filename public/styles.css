@@ -958,6 +958,45 @@ input[type='file'].hidden {
   color: var(--gold);
 }
 
+.sample-strip {
+  display: grid;
+  width: 368px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 4px 8px;
+}
+
+.sample-strip .mixer-head,
+.sample-strip .pr-hint {
+  grid-column: 1 / -1;
+}
+
+.sample-strip .pr-hint {
+  font-size: 10px;
+}
+
+.sample-pad {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.sample-pad.loaded {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.sample-strip .reset-pad {
+  flex: 0 0 26px;
+}
+
+.reset-pad:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .mixer-ctrl {
   display: flex;
   flex-direction: column;
