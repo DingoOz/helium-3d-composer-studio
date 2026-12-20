@@ -3,12 +3,16 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  beatsToBeatLabel,
   defaultProgressionForKey,
+  formatDur,
   generateHarmonyNotes,
   generateBasslineNotes,
   generateArpNotes,
   generateDrumNotes,
   getGrooveTemplate,
+  midiToHz,
+  midiToNoteName,
   normalizeVoicingStyle,
   quantizeTranscribedNotes,
 } from './musicTheory.mjs';
@@ -1274,13 +1278,22 @@ export class StudioSession extends EventEmitter {
       return { ok: false, error: 'notes must be an array.' };
     }
     this.pushHistory(`Edit notes: ${track}`);
-    tr.notes = notes.map((n) => ({
-      ...n,
-      midi: Math.max(0, Math.min(127, Math.round(Number(n.midi) || 60))),
-      startBeat: Math.max(0, Number(n.startBeat) || 0),
-      durationBeats: Math.max(0.125, Number(n.durationBeats) || 0.25),
-      velocity: Math.max(0.05, Math.min(1, Number(n.velocity) || 0.8)),
-    }));
+    tr.notes = notes.map((n) => {
+      const pitch = Number(n.midi ?? 60);
+      const midi = Number.isFinite(pitch) ? Math.max(0, Math.min(127, Math.round(pitch))) : 60;
+      const durationBeats = Math.max(0.125, Number(n.durationBeats) || 0.25);
+      return {
+        ...n,
+        midi,
+        note: midiToNoteName(midi),
+        hz: midiToHz(midi),
+        startBeat: Math.max(0, Number(n.startBeat) || 0),
+        durationBeats,
+        beat: beatsToBeatLabel(durationBeats),
+        dur: formatDur(durationBeats, this.state.bpm),
+        velocity: Math.max(0.05, Math.min(1, Number(n.velocity) || 0.8)),
+      };
+    });
     this.refreshVisualEnergy();
     const intent = {
       action: 'compose.edit_notes',
