@@ -419,7 +419,12 @@ body.projection-mode .visuals-panel {
   transition: all 0.15s ease;
 }
 
-.mic-btn:hover {
+.mic-btn:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+
+.mic-btn:enabled:hover {
   border-color: var(--cyan);
 }
 
