@@ -64,10 +64,9 @@ function hashArrangementSignature(st) {
   const trackSigs = Object.entries(st.tracks || {})
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, t]) => {
-      const n = t.notes || [];
-      const first = n[0] ? `${n[0].midi}@${n[0].startBeat}` : '';
-      const last = n.length > 1 ? `${n[n.length - 1].midi}@${n[n.length - 1].startBeat}` : '';
-      return `${k}:${t.inst}:${n.length}:${first}:${last}`;
+      // A piano roll edit can change just one interior note without changing the count.
+      const notes = (t.notes || []).map((n) => [n.midi, n.hz, n.startBeat, n.durationBeats, n.velocity]);
+      return JSON.stringify([k, t.inst, notes]);
     })
     .join('|');
   const prog = (st.progression || []).map((p) => `${p.chord}:${p.bars}`).join(',');
