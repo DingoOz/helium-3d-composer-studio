@@ -1,0 +1,152 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { StudioSession } from '../server/session.mjs';
+import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
+import { cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
+import { computeFrameStats } from '../public/ears.js';
+
+describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
+  it('#1: detects local STT availability and falls back gracefully when unavailable', async () => {
+    const info = await detectLocalStt();
+    assert.equal(typeof info.found, 'boolean');
+    assert.equal(typeof info.backend, 'string');
+
+    const fallback = await transcribeLocalAudio('/nonexistent/file.wav', {
+      found: false,
+      backend: 'none',
+      path: '',
+      modelPath: '',
+    });
+    assert.equal(fallback.ok, false);
+    assert.equal(fallback.reason, 'no_local_stt');
+
+    assert.equal(
+      cleanTranscriptOutput('2026-12-20T04:53:23Z INFO loading\n[BLANK_AUDIO]\nAdd a disco bassline.'),
+      'Add a disco bassline.',
+    );
+  });
+
+  it('#2: classifies casual chatter accurately without ever dropping musical requests', () => {
+    for (const chatter of ['Nice.', "That's sick.", 'Whoa', 'Cool!', 'Yeah', 'Hold on', 'Love it', '   ']) {
+      assert.equal(isCasualChatter(chatter), true, `Expected "${chatter}" to be casual chatter`);
+    }
+
+    const musicalPrompts = [
+      'Add chords',
+      'Mute drums',
+      'More swing',
+      'Undo',
+      'Redo',
+      'Stop',
+      'Disco',
+      'Bass',
+      'Save Take 1',
+      'Export MIDI',
+      'Switch to 909 drums',
+      'Nice organ sound please',
+      'Cool bassline, make it louder',
+      'Dm7',
+    ];
+    for (const prompt of musicalPrompts) {
+      assert.equal(isCasualChatter(prompt), false, `Musical prompt "${prompt}" must NEVER be dropped`);
+    }
+  });
+
+  it('#2: short-circuits casual chatter in AgyBridge with 0ms delay and logs to JSON_STREAM', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session, { cwd: process.cwd(), chatterFilter: true });
+    const streamEvents = [];
+    session.on('stream', (e) => streamEvents.push(e));
+
+    const res = await bridge.sendVoicePrompt("That's sick.");
+    assert.equal(res.filtered, true);
+    assert.equal(res.durationSeconds, 0);
+    assert.equal(bridge.proc, null, 'Should not spawn agy for filtered chatter');
+    assert.equal(streamEvents.length, 1);
+    assert.equal(streamEvents[0].event, 'voice.prompt');
+    assert.equal(streamEvents[0].intent.action, 'chatter.ignored');
+  });
+
+  it('#2: client-side speech-energy & ZCR gate rejects silence and sharp clicks, accepts speech', () => {
+    const silence = new Float32Array(1024);
+    assert.equal(computeFrameStats(silence).isSpeechFrame, false);
+
+    // Simulate a 220 Hz vocal-range sine wave at 48 kHz (ZCR ~0.009 * 2 -> ~0.018? use 500 Hz -> ZCR ~0.021)
+    const voice = new Float32Array(1024);
+    for (let i = 0; i < voice.length; i++) {
+      voice[i] = 0.12 * Math.sin((2 * Math.PI * 520 * i) / 48000);
+    }
+    const voiceStats = computeFrameStats(voice);
+    assert.equal(voiceStats.isSpeechFrame, true);
+
+    // Pure Nyquist click / high-freq hiss alternating every sample (ZCR ~1.0)
+    const hiss = new Float32Array(1024);
+    for (let i = 0; i < hiss.length; i++) {
+      hiss[i] = (i % 2 === 0 ? 1 : -1) * 0.1;
+    }
+    assert.equal(computeFrameStats(hiss).isSpeechFrame, false);
+  });
+
+  it('#3: streams live agy step_update tool events and attaches resolved intents onto parent voice.prompt card', () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session, { cwd: process.cwd() });
+
+    const steps = [];
+    const updates = [];
+    session.on('agy_step', (s) => steps.push(s));
+    session.on('stream_update', (u) => updates.push(u));
+
+    const promptEntry = session.logStreamEvent({
+      event: 'voice.prompt',
+      inst: 'voice_engine',
+      transcript: 'Add disco chords and bass',
+    });
+
+    bridge.inFlight = {
+      streamEntryId: promptEntry.id,
+      responseText: '',
+      activeTools: [],
+      resolve: () => {},
+      reject: () => {},
+    };
+    session.setActivePromptEventId(promptEntry.id);
+
+    // Simulate live agy step_update lines
+    bridge._handleStdoutLine(
+      JSON.stringify({
+        event: 'step_update',
+        step_update: { step_type: 'tool_call', tool_name: 'helium-daw_compose_generate_harmony', status: 'running' },
+      }),
+    );
+    bridge._handleStdoutLine(
+      JSON.stringify({
+        event: 'step_update',
+        step_update: { step_type: 'agent_response', text_delta: 'Added chords.' },
+      }),
+    );
+
+    // Execute MCP tools while turn is active -> intents link onto parent voice.prompt card!
+    session.generateHarmony({ instrument: 'disco_piano' });
+    session.generateBassline({ instrument: 'disco_bass' });
+
+    assert.ok(steps.some((s) => s.phase === 'tool_start' && s.toolName.includes('compose_generate_harmony')));
+    assert.ok(steps.some((s) => s.phase === 'text_delta' && s.textDelta === 'Added chords.'));
+
+    const parent = session.streamLog.find((e) => e.id === promptEntry.id);
+    assert.ok(Array.isArray(parent.intent), 'Parent voice.prompt should collect multi-tool intents');
+    assert.equal(parent.intent.length, 2);
+    assert.equal(parent.intent[0].action, 'compose.generate_harmony');
+    assert.equal(parent.intent[1].action, 'compose.generate_bassline');
+    assert.ok(updates.length >= 2);
+
+    // Finish turn
+    bridge._handleStdoutLine(
+      JSON.stringify({
+        event: 'result',
+        result: { status: 'OK', response: 'Added chords and bass.' },
+      }),
+    );
+    assert.ok(steps.some((s) => s.phase === 'turn_done'));
+    assert.equal(session.activePromptEventId, null);
+  });
+});
