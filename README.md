@@ -48,3 +48,9 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 - `F` (or click the bottom-center pill) — Toggle full-screen **Projection Mode**
 - **Model Selector** (top bar) — Switch between `gemini-helium-low` (fastest), `gemini-helium-medium`, `gemini-helium-high`, and `gemini-helium-xhigh`
 - **MIDI Out Selector** (top bar) — Optionally send live MIDI channels 1–10 to an external DAW or virtual MIDI bus
+
+## License & Disclaimer
+
+Licensed under the [Apache License 2.0](LICENSE).
+
+This is an **unofficial community project** inspired by Google's Gemini Helium disco demo — it is not affiliated with, sponsored by, or endorsed by Google. All trademarks (including Google, Gemini, and Antigravity) belong to their respective owners.

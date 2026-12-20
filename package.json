@@ -1,6 +1,7 @@
 {
   "name": "helium-3d-composer-studio",
-  "version": "1.0.0",
+  "version": "0.1.0-alpha.1",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Helium · 3D Composer Studio — voice- and hum-driven live DAW + 3D visualizer powered by unmodified agy (Gemini Helium) and MCP.",
