@@ -57,6 +57,8 @@ On a trusted host, add `"allowDawTools": true` to the existing JSON object in th
 - **Model Selector** (top bar) — Switch between `gemini-helium-low` (fastest), `gemini-helium-medium`, `gemini-helium-high`, and `gemini-helium-xhigh`
 - **MIDI Out Selector** (top bar) — Optionally send live MIDI channels 1–10 to an external DAW or virtual MIDI bus
 
+Choose **Electric Hip Hop** in the Presets menu for a 94 BPM groove in F minor with 909 drums, synth bass, electric keys and a lead hook.
+
 ## License & Disclaimer
 
 Licensed under the [Apache License 2.0](LICENSE).

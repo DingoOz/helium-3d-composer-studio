@@ -1,6 +1,8 @@
 // Streamable HTTP MCP Server for Helium · 3D Composer Studio
 // Implements MCP JSON-RPC 2.0 over HTTP POST /mcp (spec 2025-03-26)
 
+import { listStarterPresets } from './presets.mjs';
+
 const PROTOCOL_VERSION = '2025-03-26';
 
 export const DAW_TOOLS = [
@@ -32,7 +34,7 @@ export const DAW_TOOLS = [
         },
         style: {
           type: 'string',
-          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
+          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi', 'hip-hop'],
           description: 'Optional style override.',
         },
         voicing: {
@@ -54,7 +56,7 @@ export const DAW_TOOLS = [
       properties: {
         style: {
           type: 'string',
-          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
+          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi', 'hip-hop'],
           description: 'Target musical style.',
         },
         includeDrums: {
@@ -134,7 +136,7 @@ export const DAW_TOOLS = [
         track: { type: 'string', description: 'Track name (default: bass).' },
         style: {
           type: 'string',
-          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
+          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi', 'hip-hop'],
         },
       },
       additionalProperties: false,
@@ -167,7 +169,7 @@ export const DAW_TOOLS = [
       properties: {
         style: {
           type: 'string',
-          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
+          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi', 'hip-hop'],
         },
         track: { type: 'string', description: 'Track name (default: drums).' },
         drumKit: {
@@ -456,7 +458,7 @@ export const DAW_TOOLS = [
         },
         style: {
           type: 'string',
-          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi'],
+          enum: ['disco', 'house', 'funk', 'synthwave', 'ambient', 'techno', 'lofi', 'hip-hop'],
         },
         voicing: { type: 'string', enum: ['close', 'drop2', 'open', 'disco_strings'] },
         visualPalette: {
@@ -530,7 +532,7 @@ export const DAW_TOOLS = [
   {
     name: 'session_load_preset',
     description:
-      'Load one of the curated Starter Jam Presets (disco-d-minor, french-house, midnight-synthwave, funk-pocket, lofi-chill).',
+      `Load one of the curated Starter Jam Presets (${listStarterPresets().map(p => p.id).join(', ')}).`,
     inputSchema: {
       type: 'object',
       properties: {
