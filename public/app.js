@@ -312,12 +312,28 @@ function renderHistoryControls() {
   takesSelect.disabled = takes.length === 0;
 }
 
+// The tool call can be taller than the whole log. Keep the latest spoken
+// request visible independently of the scroll position of its JSON card.
+const latestVoice = document.getElementById('latest-voice');
+function showVoiceEntry(entry) {
+  if (!entry?.status || entry.event !== 'voice.prompt') return;
+  if (Number(latestVoice.dataset.id) > entry.id) return;
+  latestVoice.dataset.id = String(entry.id);
+  const actions = [entry.intent].flat().map(i => i?.action).filter(Boolean);
+  const outcome = entry.status === 'Applied' ? actions.join(', ') : entry.status;
+  const words = entry.transcript ? `“${entry.transcript}”` : '';
+  const summary = ['Mic', words, outcome].filter(Boolean).join(' · ');
+  latestVoice.textContent = latestVoice.title = summary;
+  latestVoice.hidden = false;
+}
+
 function createLogCard(entry) {
   const div = document.createElement('div');
   const isTool = entry.event === 'tool.call';
   const isPitch = entry.event === 'pitch.note' || entry.event === 'voice.hum';
   div.className = `log-card${isTool ? ' tool' : isPitch ? ' pitch' : ''}`;
   if (entry.id) div.dataset.entryId = String(entry.id);
+  if (entry.status && entry.event === 'voice.prompt') div.classList.add('voice');
 
   let display;
   if (entry.event === 'pitch.note') {
@@ -335,6 +351,7 @@ function createLogCard(entry) {
       event: entry.event,
       inst: entry.inst || 'voice_engine',
       transcript: entry.transcript,
+      status: entry.status,
       ...(entry.intent ? { intent: entry.intent } : {}),
     };
   }
@@ -344,14 +361,20 @@ function createLogCard(entry) {
 
 function updateStreamCard(entry) {
   if (!entry?.id) return;
+  showVoiceEntry(entry);
   const existing = jsonLog.querySelector(`[data-entry-id="${entry.id}"]`);
   if (existing) {
+    const following = jsonLog.scrollHeight - jsonLog.scrollTop - jsonLog.clientHeight < 8;
     const replacement = createLogCard(entry);
     existing.replaceWith(replacement);
+    if (following) jsonLog.scrollTop = jsonLog.scrollHeight;
   }
 }
 
 function renderStreamLog(entries) {
+  latestVoice.hidden = true;
+  delete latestVoice.dataset.id;
+  showVoiceEntry(entries.findLast(e => e.event === 'voice.prompt' && e.status));
   jsonLog.innerHTML = '';
   for (const entry of entries.slice(-40)) {
     jsonLog.appendChild(createLogCard(entry));
@@ -360,6 +383,7 @@ function renderStreamLog(entries) {
 }
 
 function appendStreamCard(entry) {
+  showVoiceEntry(entry);
   jsonLog.appendChild(createLogCard(entry));
   while (jsonLog.children.length > 50) {
     jsonLog.removeChild(jsonLog.firstChild);

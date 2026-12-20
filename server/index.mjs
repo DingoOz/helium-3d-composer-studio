@@ -233,7 +233,7 @@ const server = http.createServer(async (req, res) => {
     const rawPath = path.join(VOICE_TMP_DIR, `raw-${stamp}.${ext}`);
     const wavName = `clip-${stamp}.wav`;
     const wavPath = path.join(VOICE_TMP_DIR, wavName);
-    const wavRelPath = `.voice_tmp/${wavName}`;
+    const micEntry = session.beginMicPrompt();
 
     try {
       await fs.promises.writeFile(rawPath, audioBuf);
@@ -273,6 +273,7 @@ const server = http.createServer(async (req, res) => {
           const localRes = await transcribeLocalAudio(wavPath, cachedSttInfo);
           if (localRes.ok) {
             if (!localRes.text) {
+              session.finishMicPrompt(micEntry);
               res.writeHead(200, { 'Content-Type': 'application/json' });
               res.end(
                 JSON.stringify({
@@ -287,7 +288,9 @@ const server = http.createServer(async (req, res) => {
             }
             const promptRes = await agyBridge.sendVoicePrompt(localRes.text, {
               source: `local_stt:${localRes.backend}`,
+              micEntry,
             });
+            session.finishMicPrompt(micEntry, promptRes);
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(
               JSON.stringify({
@@ -303,10 +306,12 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      const result = await agyBridge.sendVoiceAudio(wavPath, { durationMs });
+      const result = await agyBridge.sendVoiceAudio(wavPath, { durationMs, micEntry });
+      session.finishMicPrompt(micEntry, result);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, ...result }));
     } catch (err) {
+      session.finishMicPrompt(micEntry, { error: true });
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: err.message }));
     }
