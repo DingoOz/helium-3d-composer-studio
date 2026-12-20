@@ -52,11 +52,7 @@ const MIME_TYPES = {
 const session = new StudioSession();
 session.enableAutoSave(AUTOSAVE_FILE);
 if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE) {
-  if (fs.existsSync(AUTOSAVE_FILE)) {
-    session.restoreAutoSave(AUTOSAVE_FILE);
-  } else {
-    session.loadPreset('electric-hip-hop');
-  }
+  session.restoreAutoSave(AUTOSAVE_FILE);
 }
 const agyBridge = new AgyBridge(session, {
   cwd: ROOT_DIR,
