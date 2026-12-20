@@ -547,6 +547,9 @@ export class StudioAudioEngine {
 
   // Voice pooling / stealing (#5)
   _registerVoice(trackName, stopAt, outGain, stopCallbacks) {
+    // OfflineAudioContext schedules the entire song while currentTime is zero.
+    // Each source already has a stop time. Only live playback needs voice stealing.
+    if (typeof this.ctx?.startRendering === 'function') return;
     const now = this.ctx?.currentTime || 0;
     this.activeVoices = this.activeVoices.filter((v) => v.stopAt > now);
 
