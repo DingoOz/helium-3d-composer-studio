@@ -590,21 +590,20 @@ export class StudioAudioEngine {
 
   _schedulerTick() {
     if (!this.ctx || !this.state || !this.state.playing) return;
-    const bpm = Math.max(50, Math.min(200, Number(this.state.bpm) || 122));
-    const totalBars = Math.max(1, Number(this.state.bars) || 4);
-    const totalSteps = totalBars * 16;
-    const stepDurSec = 60 / bpm / 4; // 16th note duration
 
     if (this.nextStepTime < this.ctx.currentTime - 0.25) {
       this.nextStepTime = this.ctx.currentTime + 0.03;
     }
 
     while (this.nextStepTime < this.ctx.currentTime + this.scheduleAheadSec) {
-      const stepIndex = this.currentStep % totalSteps;
+      let totalSteps = Math.max(1, Number(this.state.bars) || 4) * 16;
+      let stepIndex = this.currentStep % totalSteps;
 
-      // Commit bar/beat/loop quantized pending state sample-accurately (#4)
+      // Test the boundary on the old grid, then schedule this very step on the new grid.
       if (this.pendingState && this._isQuantizeBoundary(stepIndex, totalSteps)) {
         this._commitPendingState();
+        totalSteps = Math.max(1, Number(this.state.bars) || 4) * 16;
+        stepIndex %= totalSteps;
       } else if (this.pendingState && stepIndex % 4 === 0) {
         this.onQuantizeState({
           pending: true,
@@ -612,6 +611,9 @@ export class StudioAudioEngine {
           beatsUntilCommit: this._beatsUntilNextBoundary(),
         });
       }
+
+      const bpm = Math.max(50, Math.min(200, Number(this.state.bpm) || 122));
+      const stepDurSec = 60 / bpm / 4;
 
       // Live Vocal 1-bar count-in synced to bar boundary (#10)
       if (this.pendingCountInCallback && stepIndex % 16 === 0) {
@@ -642,7 +644,7 @@ export class StudioAudioEngine {
       this._scheduleBeat(beatPos, this.nextStepTime, bpm);
 
       this.nextStepTime += stepDurSec;
-      const nextStep = (this.currentStep + 1) % totalSteps;
+      const nextStep = (stepIndex + 1) % totalSteps;
       // Multi-section arrangement auto-advance on loop wrap (#6)
       if (
         nextStep === 0 &&
