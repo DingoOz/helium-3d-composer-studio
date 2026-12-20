@@ -14,6 +14,7 @@ const tracksRail = document.getElementById('tracks-rail');
 const btnPlay = document.getElementById('btn-play');
 const btnJson = document.getElementById('btn-json');
 const btnProject = document.getElementById('btn-project');
+const btnSetup = document.getElementById('btn-setup');
 const btnClear = document.getElementById('btn-clear');
 const btnMic = document.getElementById('btn-mic');
 const btnHum = document.getElementById('btn-hum');
@@ -25,6 +26,24 @@ const interimCaption = document.getElementById('interim-caption');
 const statusPill = document.getElementById('status-pill');
 const statusDot = document.getElementById('status-dot');
 const statusText = document.getElementById('status-text');
+
+// Setup modal elements
+const setupModal = document.getElementById('setup-modal');
+const setupCloseBtn = document.getElementById('setup-close-btn');
+const setupSkipBtn = document.getElementById('setup-skip-btn');
+const setupForm = document.getElementById('setup-form');
+const setupAgyBinInput = document.getElementById('setup-agy-bin');
+const setupModelSelect = document.getElementById('setup-model');
+const setupConnectBtn = document.getElementById('setup-connect-btn');
+const setupErrorBox = document.getElementById('setup-error-box');
+const chkAgyDot = document.getElementById('chk-agy-dot');
+const chkAgyDetail = document.getElementById('chk-agy-detail');
+const chkConnDot = document.getElementById('chk-conn-dot');
+const chkConnDetail = document.getElementById('chk-conn-detail');
+const chkFfmpegDot = document.getElementById('chk-ffmpeg-dot');
+const chkFfmpegDetail = document.getElementById('chk-ffmpeg-detail');
+
+let setupDismissed = false;
 
 let state = null;
 let audioUnlocked = false;
@@ -402,9 +421,117 @@ modelSelect.addEventListener('change', () => {
   sendWs({ type: 'set_model', model: modelSelect.value });
 });
 
-// Keyboard shortcuts (ignored while typing inside input)
+// === Initial Setup / Link Local agy CLI ===
+function renderSetupStatus(info) {
+  chkAgyDot.className = `chk-dot ${info.agyFound ? 'ok' : 'err'}`;
+  chkAgyDetail.textContent = info.agyFound
+    ? `Found (${info.agySource}): ${info.agyPath}`
+    : 'Not found on PATH or standard install locations';
+
+  chkConnDot.className = `chk-dot ${info.agyConnected ? 'ok' : info.agyStarting ? 'warn' : 'err'}`;
+  chkConnDetail.textContent = info.agyConnected
+    ? `Connected (${info.model}) · MCP ${info.mcpUrl}`
+    : info.agyStarting
+      ? 'Starting local agy session…'
+      : 'Not connected — sign in with `agy login` and click Test & Connect';
+
+  chkFfmpegDot.className = `chk-dot ${info.ffmpegFound ? 'ok' : 'warn'}`;
+  chkFfmpegDetail.textContent = info.ffmpegFound
+    ? `Installed: ${info.ffmpegPath}`
+    : 'Not found — 🎵 Hum and text prompts still work; install ffmpeg for 🎙 Talk mic';
+
+  if (info.agyError && !info.agyConnected) {
+    setupErrorBox.textContent = info.agyError;
+    setupErrorBox.classList.remove('hidden');
+  } else {
+    setupErrorBox.classList.add('hidden');
+  }
+
+  if (document.activeElement !== setupAgyBinInput) {
+    setupAgyBinInput.value = info.configuredAgyBin || '';
+  }
+  if (info.model) {
+    setupModelSelect.value = info.model;
+  }
+
+  btnSetup.classList.toggle('active', !info.ready);
+}
+
+async function refreshSetupStatus({ autoOpenIfNeeded = false } = {}) {
+  try {
+    const info = await fetch('/api/setup/status').then((r) => r.json());
+    renderSetupStatus(info);
+
+    // Auto-open setup screen ONLY if agy isn't ready and isn't mid-startup
+    if (autoOpenIfNeeded && !setupDismissed && !info.ready && !info.agyStarting) {
+      setupModal.classList.remove('hidden');
+    }
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+function openSetupModal() {
+  setupModal.classList.remove('hidden');
+  refreshSetupStatus();
+}
+
+function closeSetupModal() {
+  setupDismissed = true;
+  setupModal.classList.add('hidden');
+}
+
+btnSetup.addEventListener('click', openSetupModal);
+setupCloseBtn.addEventListener('click', closeSetupModal);
+setupSkipBtn.addEventListener('click', closeSetupModal);
+
+setupForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  setupConnectBtn.disabled = true;
+  setupConnectBtn.textContent = 'Connecting…';
+  setupErrorBox.classList.add('hidden');
+
+  try {
+    const resp = await fetch('/api/setup/configure', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agyBin: setupAgyBinInput.value.trim(),
+        model: setupModelSelect.value,
+      }),
+    });
+    const data = await resp.json();
+    if (data.status) {
+      renderSetupStatus(data.status);
+      if (data.status.ready) {
+        setTimeout(() => closeSetupModal(), 650);
+      }
+    } else if (data.error) {
+      setupErrorBox.textContent = data.error;
+      setupErrorBox.classList.remove('hidden');
+    }
+  } catch (err) {
+    setupErrorBox.textContent = `Request failed: ${err.message}`;
+    setupErrorBox.classList.remove('hidden');
+  } finally {
+    setupConnectBtn.disabled = false;
+    setupConnectBtn.textContent = 'Test & Connect agy';
+  }
+});
+
+// Keyboard shortcuts (ignored while typing inside input or setup modal)
 window.addEventListener('keydown', async (e) => {
-  if (document.activeElement === promptInput) return;
+  if (
+    document.activeElement === promptInput ||
+    document.activeElement === setupAgyBinInput ||
+    !setupModal.classList.contains('hidden')
+  ) {
+    if (e.key === 'Escape' && !setupModal.classList.contains('hidden')) {
+      closeSetupModal();
+    }
+    return;
+  }
   if (e.code === 'Space') {
     e.preventDefault();
     btnPlay.click();
@@ -429,3 +556,5 @@ function animate() {
 
 connectWs();
 animate();
+// Check local agy CLI health shortly after load (gives agy ~2.5s to finish initial handshake)
+setTimeout(() => refreshSetupStatus({ autoOpenIfNeeded: true }), 2600);

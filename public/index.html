@@ -35,6 +35,7 @@
           </select>
           <button id="btn-json" class="pill-btn active" title="Toggle JSON_STREAM (J)">JSON_STREAM</button>
           <button id="btn-project" class="pill-btn" title="Full-screen Projection Mode (F)">Project (F)</button>
+          <button id="btn-setup" class="pill-btn" title="Link local agy CLI & check preflight">⚙ Setup</button>
           <button id="btn-clear" class="pill-btn danger">Clear</button>
         </div>
       </header>
@@ -90,6 +91,85 @@
           <span id="status-text">Connecting to agy (gemini-helium-low)…</span>
         </div>
       </footer>
+    </div>
+
+    <!-- Initial Setup / Link Local agy CLI Modal (auto-opens only if agy isn't linked) -->
+    <div id="setup-modal" class="setup-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="setup-card">
+        <div class="setup-header">
+          <div>
+            <span class="alpha-badge">EARLY ALPHA</span>
+            <h2>Link Local Antigravity CLI (<code>agy</code>)</h2>
+            <p class="setup-sub">
+              Helium · 3D Composer Studio connects to your local, unmodified <code>agy</code> CLI over
+              MCP. Your credentials stay strictly inside <code>agy</code> — this app never reads or stores tokens.
+            </p>
+          </div>
+          <button id="setup-close-btn" class="mute-btn" title="Close">✕</button>
+        </div>
+
+        <div class="setup-checks">
+          <div class="check-row">
+            <span id="chk-agy-dot" class="chk-dot"></span>
+            <div class="check-info">
+              <div class="check-title">Local <code>agy</code> Binary</div>
+              <div id="chk-agy-detail" class="check-detail">Checking…</div>
+            </div>
+          </div>
+          <div class="check-row">
+            <span id="chk-conn-dot" class="chk-dot"></span>
+            <div class="check-info">
+              <div class="check-title"><code>agy</code> Session &amp; Auth (Gemini Helium)</div>
+              <div id="chk-conn-detail" class="check-detail">Checking…</div>
+            </div>
+          </div>
+          <div class="check-row">
+            <span id="chk-ffmpeg-dot" class="chk-dot"></span>
+            <div class="check-info">
+              <div class="check-title"><code>ffmpeg</code> (Optional — for native 🎙 Talk audio)</div>
+              <div id="chk-ffmpeg-detail" class="check-detail">Checking…</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="setup-error-box" class="setup-error hidden"></div>
+
+        <form id="setup-form" class="setup-form">
+          <label class="setup-label">
+            <span>Custom <code>agy</code> path (optional — leave blank to auto-detect)</span>
+            <input
+              id="setup-agy-bin"
+              type="text"
+              placeholder="e.g. ~/.local/bin/agy or /usr/local/bin/agy"
+              autocomplete="off"
+            />
+          </label>
+
+          <label class="setup-label">
+            <span>Default Gemini Helium Model</span>
+            <select id="setup-model">
+              <option value="gemini-helium-low">gemini-helium-low (Fastest for live jamming)</option>
+              <option value="gemini-helium-medium">gemini-helium-medium</option>
+              <option value="gemini-helium-high">gemini-helium-high</option>
+              <option value="gemini-helium-xhigh">gemini-helium-xhigh</option>
+            </select>
+          </label>
+
+          <div class="setup-steps">
+            <div class="steps-title">First time setting up <code>agy</code>?</div>
+            <ol>
+              <li>Install Google Antigravity CLI from <code>https://antigravity.google</code></li>
+              <li>Sign in from your terminal: <code>agy login</code></li>
+              <li>Optional for Talk Mic: install <code>ffmpeg</code> (<code>sudo apt install ffmpeg</code> / <code>brew install ffmpeg</code>)</li>
+            </ol>
+          </div>
+
+          <div class="setup-actions">
+            <button type="button" id="setup-skip-btn" class="pill-btn">Continue Offline</button>
+            <button type="submit" id="setup-connect-btn" class="send-btn">Test &amp; Connect agy</button>
+          </div>
+        </form>
+      </div>
     </div>
 
     <script type="module" src="/app.js"></script>

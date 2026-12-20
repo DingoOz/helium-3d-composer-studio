@@ -9,6 +9,12 @@ import { WebSocketServer } from 'ws';
 import { StudioSession } from './session.mjs';
 import { handleMcpRequest, executeDawTool } from './mcp.mjs';
 import { AgyBridge } from './agyBridge.mjs';
+import {
+  resolveAgyBinary,
+  checkSetupStatus,
+  loadLocalConfig,
+  saveLocalConfig,
+} from './setup.mjs';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -22,7 +28,8 @@ fs.mkdirSync(VOICE_TMP_DIR, { recursive: true });
 
 const PORT = Number(process.env.PORT || 4321);
 const HOST = process.env.HOST || '127.0.0.1';
-const DEFAULT_MODEL = process.env.HELIUM_MODEL || 'gemini-helium-low';
+const localCfg = loadLocalConfig(ROOT_DIR);
+const DEFAULT_MODEL = process.env.HELIUM_MODEL || localCfg.model || 'gemini-helium-low';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -69,7 +76,48 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 2. Simple REST API for health / state / direct UI actions
+  // 2. Simple REST API for health / setup / state / direct UI actions
+  if (url.pathname === '/api/setup/status' && req.method === 'GET') {
+    const status = await checkSetupStatus({ rootDir: ROOT_DIR, port: PORT, agyBridge, session });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(status));
+    return;
+  }
+
+  if (url.pathname === '/api/setup/configure' && req.method === 'POST') {
+    let body = '';
+    for await (const chunk of req) body += chunk.toString();
+    try {
+      const { agyBin = '', model } = JSON.parse(body || '{}');
+      saveLocalConfig(ROOT_DIR, {
+        agyBin: String(agyBin || '').trim(),
+        ...(model ? { model: String(model).trim() } : {}),
+      });
+      const resolved = await resolveAgyBinary(ROOT_DIR, String(agyBin || '').trim());
+      if (resolved.found) {
+        agyBridge.configure({ agyBin: resolved.path, model });
+        await Promise.race([
+          agyBridge.readyPromise,
+          new Promise((r) => setTimeout(r, 8000)),
+        ]);
+      } else {
+        agyBridge.stop();
+        session.setAgyStatus({
+          connected: false,
+          thinking: false,
+          lastError: resolved.error || 'agy binary not found.',
+        });
+      }
+      const status = await checkSetupStatus({ rootDir: ROOT_DIR, port: PORT, agyBridge, session });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: status.ready, status }));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
   if (url.pathname === '/api/state' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(session.getSnapshot()));
@@ -253,14 +301,26 @@ wss.on('connection', (ws) => {
   });
 });
 
-server.listen(PORT, HOST, () => {
+server.listen(PORT, HOST, async () => {
   console.log(`\n  Helium · 3D Composer Studio`);
   console.log(`  Studio UI : http://${HOST}:${PORT}`);
   console.log(`  MCP Server: http://${HOST}:${PORT}/mcp`);
   console.log(`  agy Model : ${DEFAULT_MODEL} (unmodified agy stream-json + OAuth)\n`);
 
-  // Start unmodified `agy` AFTER the HTTP/MCP server is listening so MCP connects immediately
-  agyBridge.start();
+  // Auto-detect local `agy` binary (PATH or ~/.local/bin/agy or saved .studio-config.json)
+  const resolved = await resolveAgyBinary(ROOT_DIR);
+  if (resolved.found) {
+    agyBridge.agyBin = resolved.path;
+    agyBridge.start();
+  } else {
+    session.setAgyStatus({
+      connected: false,
+      thinking: false,
+      lastError: resolved.error,
+    });
+    console.log(`  [Setup Required] ${resolved.error}`);
+    console.log(`  Open http://${HOST}:${PORT} to link your local agy CLI.\n`);
+  }
 });
 
 function shutdown() {

@@ -1,0 +1,144 @@
+// Local environment preflight & configuration helper for Helium · 3D Composer Studio
+// Stores only non-secret local binary path / model preference in gitignored `.studio-config.json`.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+export function getConfigPath(rootDir) {
+  return path.join(rootDir, '.studio-config.json');
+}
+
+export function loadLocalConfig(rootDir) {
+  const cfgPath = getConfigPath(rootDir);
+  try {
+    const raw = fs.readFileSync(cfgPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return {
+      agyBin: typeof parsed.agyBin === 'string' ? parsed.agyBin.trim() : '',
+      model: typeof parsed.model === 'string' ? parsed.model.trim() : '',
+    };
+  } catch {
+    return { agyBin: '', model: '' };
+  }
+}
+
+export function saveLocalConfig(rootDir, patch) {
+  const current = loadLocalConfig(rootDir);
+  const next = {
+    agyBin: typeof patch.agyBin === 'string' ? patch.agyBin.trim() : current.agyBin,
+    model: typeof patch.model === 'string' ? patch.model.trim() : current.model,
+  };
+  fs.writeFileSync(getConfigPath(rootDir), JSON.stringify(next, null, 2) + '\n', 'utf8');
+  return next;
+}
+
+function isExecutableFile(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return false;
+    fs.accessSync(filePath, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function whichCmd(binName) {
+  const finder = process.platform === 'win32' ? 'where' : 'which';
+  try {
+    const { stdout } = await execFileAsync(finder, [binName], { timeout: 2500 });
+    const first = stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+    return first || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveAgyBinary(rootDir, overrideBin = '') {
+  const cfg = loadLocalConfig(rootDir);
+  const explicit = (overrideBin || process.env.AGY_BIN || cfg.agyBin || '').trim();
+  if (explicit) {
+    const expanded = explicit.startsWith('~/')
+      ? path.join(os.homedir(), explicit.slice(2))
+      : explicit;
+    if (isExecutableFile(expanded)) {
+      return { found: true, path: expanded, source: 'configured' };
+    }
+    const viaWhich = await whichCmd(expanded);
+    if (viaWhich) {
+      return { found: true, path: viaWhich, source: 'configured' };
+    }
+    return {
+      found: false,
+      path: expanded,
+      source: 'configured',
+      error: `Configured agy binary not found or not executable: ${expanded}`,
+    };
+  }
+
+  // 1. Check PATH
+  const onPath = await whichCmd('agy');
+  if (onPath) {
+    return { found: true, path: onPath, source: 'PATH' };
+  }
+
+  // 2. Check common default install locations
+  const home = os.homedir();
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(home, '.local', 'bin', 'agy.exe'),
+          path.join(home, 'AppData', 'Local', 'Programs', 'antigravity', 'agy.exe'),
+        ]
+      : [
+          path.join(home, '.local', 'bin', 'agy'),
+          '/usr/local/bin/agy',
+          '/opt/homebrew/bin/agy',
+          path.join(home, 'bin', 'agy'),
+        ];
+
+  for (const candidate of candidates) {
+    if (isExecutableFile(candidate)) {
+      return { found: true, path: candidate, source: 'auto-detected' };
+    }
+  }
+
+  return {
+    found: false,
+    path: '',
+    source: 'none',
+    error: 'Could not find `agy` on PATH or in standard locations (~/.local/bin/agy).',
+  };
+}
+
+export async function checkSetupStatus({ rootDir, port, agyBridge, session }) {
+  const cfg = loadLocalConfig(rootDir);
+  const [agyBinInfo, ffmpegPath] = await Promise.all([
+    resolveAgyBinary(rootDir),
+    whichCmd('ffmpeg'),
+  ]);
+
+  const agyStatus = session.state.agyStatus || {};
+  const ready = Boolean(agyBinInfo.found && agyStatus.connected);
+
+  return {
+    ready,
+    agyFound: agyBinInfo.found,
+    agyPath: agyBinInfo.path || '',
+    agySource: agyBinInfo.source,
+    agyConnected: Boolean(agyStatus.connected),
+    agyStarting: Boolean(agyBridge.isStarting()),
+    agyError: agyStatus.lastError || agyBinInfo.error || null,
+    ffmpegFound: Boolean(ffmpegPath),
+    ffmpegPath: ffmpegPath || '',
+    model: agyBridge.model,
+    configuredAgyBin: cfg.agyBin || '',
+    mcpUrl: `http://127.0.0.1:${port}/mcp`,
+    platform: process.platform,
+  };
+}

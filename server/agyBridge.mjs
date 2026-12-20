@@ -13,27 +13,35 @@ const ALLOWED_MODELS = new Set([
 ]);
 
 export class AgyBridge {
-  constructor(session, { cwd, model = 'gemini-helium-low' } = {}) {
+  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy' } = {}) {
     this.session = session;
     this.cwd = cwd;
+    this.agyBin = agyBin || 'agy';
     this.model = ALLOWED_MODELS.has(model) ? model : 'gemini-helium-low';
     this.proc = null;
     this.queue = [];
     this.inFlight = null;
     this.stopping = false;
+    this.starting = false;
     this.readyPromise = null;
     this.resolveReady = null;
+  }
+
+  isStarting() {
+    return this.starting;
   }
 
   start() {
     if (this.proc) return;
     this.stopping = false;
+    this.starting = true;
     this.readyPromise = new Promise((resolve) => {
       this.resolveReady = resolve;
     });
 
     this.session.setAgyStatus({
       model: this.model,
+      agyBin: this.agyBin,
       connected: false,
       thinking: false,
       lastError: null,
@@ -49,7 +57,7 @@ export class AgyBridge {
       '--disable-slash-commands',
     ];
 
-    const proc = spawn('agy', args, {
+    const proc = spawn(this.agyBin, args, {
       cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: process.env,
@@ -67,33 +75,53 @@ export class AgyBridge {
     });
 
     proc.on('error', (err) => {
+      this.starting = false;
+      const friendly =
+        err.code === 'ENOENT'
+          ? `Could not launch "${this.agyBin}". Install Antigravity CLI or set the path in Setup.`
+          : `Failed to spawn agy: ${err.message}`;
       this.session.setAgyStatus({
         connected: false,
         thinking: false,
-        lastError: `Failed to spawn agy: ${err.message}`,
+        lastError: friendly,
       });
       this.proc = null;
-      if (this.resolveReady) this.resolveReady();
+      if (this.resolveReady) {
+        this.resolveReady();
+        this.resolveReady = null;
+      }
     });
 
     proc.on('exit', (code, signal) => {
       const wasStopping = this.stopping;
+      this.starting = false;
       this.proc = null;
       if (this.inFlight) {
         this.inFlight.reject(new Error(`agy exited (${code ?? signal})`));
         this.inFlight = null;
       }
+      const stderrTail = stderrBuf.trim().slice(-260);
+      const authHint =
+        /login|auth|credential|unauthenticated|sign in/i.test(stderrTail)
+          ? ' Run `agy login` in your terminal, then click Reconnect.'
+          : '';
       this.session.setAgyStatus({
         connected: false,
         thinking: false,
-        lastError: wasStopping ? null : `agy exited (code ${code ?? signal}). ${stderrBuf.trim().slice(-240)}`,
+        lastError: wasStopping
+          ? null
+          : `agy exited (code ${code ?? signal}). ${stderrTail}${authHint}`.trim(),
       });
-      if (this.resolveReady) this.resolveReady();
+      if (this.resolveReady) {
+        this.resolveReady();
+        this.resolveReady = null;
+      }
     });
   }
 
   stop() {
     this.stopping = true;
+    this.starting = false;
     if (this.proc) {
       try {
         this.proc.stdin.end();
@@ -106,6 +134,17 @@ export class AgyBridge {
     this.inFlight = null;
     this.queue = [];
     this.session.setAgyStatus({ connected: false, thinking: false });
+  }
+
+  configure({ agyBin, model } = {}) {
+    if (typeof agyBin === 'string' && agyBin.trim()) {
+      this.agyBin = agyBin.trim();
+    }
+    if (model && ALLOWED_MODELS.has(model)) {
+      this.model = model;
+    }
+    this.stop();
+    this.start();
   }
 
   setModel(newModel) {
@@ -130,6 +169,7 @@ export class AgyBridge {
     }
 
     if (msg.event === 'init') {
+      this.starting = false;
       this.session.setAgyStatus({
         connected: true,
         conversationId: msg.conversation_id || null,
