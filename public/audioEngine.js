@@ -223,6 +223,7 @@ export class StudioAudioEngine {
   }
 
   async loadDrumSample(midi, arrayBuffer) {
+    if (arrayBuffer === null) return this.customDrumSamples.delete(Number(midi));
     if (!this.ctx) await this.init();
     const decoded = await this.ctx.decodeAudioData(arrayBuffer.slice(0));
     this.customDrumSamples.set(Number(midi), decoded);

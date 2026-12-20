@@ -109,6 +109,25 @@ describe('Issues #6, #7, #9, #10: Humanization, Multi-Section Song Arrangement, 
     assert.equal(session.state.tracks.drums.muted, true);
   });
 
+  it('#9: preserves a loaded drum on decode failure and resets one pad at a time', async () => {
+    const { StudioAudioEngine } = await import('../public/audioEngine.js');
+    const engine = new StudioAudioEngine();
+    engine.ctx = {
+      async decodeAudioData(data) {
+        if (!data.byteLength) throw new Error('invalid audio');
+        return { duration: 0.5 };
+      },
+    };
+    await engine.loadDrumSample(36, new ArrayBuffer(8));
+    await engine.loadDrumSample(38, new ArrayBuffer(8));
+    const kick = engine.customDrumSamples.get(36);
+    await assert.rejects(engine.loadDrumSample(36, new ArrayBuffer(0)), /invalid audio/);
+    assert.equal(engine.customDrumSamples.get(36), kick);
+    await engine.loadDrumSample(36, null);
+    assert.equal(engine.customDrumSamples.has(36), false);
+    assert.ok(engine.customDrumSamples.has(38));
+  });
+
   it('#9 & #10: supports upgraded synth patches, sidechain/EQ/909 kits, and vocal audio track FX control', () => {
     const session = new StudioSession();
     executeDawTool(session, 'compose_generate_harmony', { instrument: 'fm_rhodes' });
