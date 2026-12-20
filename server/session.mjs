@@ -42,6 +42,31 @@ const DEFAULT_FX = {
   octave: 0,
 };
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validProgression(progression) {
+  return Array.isArray(progression) && progression.every((chord) =>
+    isRecord(chord) && typeof chord.chord === 'string' && Number.isFinite(chord.bars) && chord.bars > 0);
+}
+
+function validProjectState(state) {
+  if (!isRecord(state) || !isRecord(state.tracks)) return false;
+  if (state.bars !== undefined && !(Number.isFinite(state.bars) && state.bars >= 1 && state.bars <= 16)) return false;
+  if (state.bpm !== undefined && !(Number.isFinite(state.bpm) && state.bpm > 0)) return false;
+  if (state.progression !== undefined && !validProgression(state.progression)) return false;
+  if (state.arrangement !== undefined && (!Array.isArray(state.arrangement) ||
+      !state.arrangement.every((name) => typeof name === 'string'))) return false;
+  if (state.sections !== undefined && (!isRecord(state.sections) ||
+      !Object.values(state.sections).every((s) => isRecord(s) && typeof s.name === 'string' &&
+        validProgression(s.progression) && Number.isFinite(s.bars) && s.bars >= 1 && s.bars <= 16))) return false;
+  return Object.values(state.tracks).every((track) =>
+    isRecord(track) && typeof track.name === 'string' && Array.isArray(track.notes) &&
+    track.notes.every((note) => isRecord(note) && Number.isFinite(note.midi) &&
+      Number.isFinite(note.startBeat) && Number.isFinite(note.durationBeats)));
+}
+
 export class StudioSession extends EventEmitter {
   constructor() {
     super();
@@ -1321,8 +1346,20 @@ export class StudioSession extends EventEmitter {
   }
 
   importProjectJson(payload, { recordHistory = true, silent = false } = {}) {
-    if (!payload || typeof payload !== 'object' || !payload.musicalState) {
+    // Validate the entire file before touching live music, history or the take bank.
+    if (!isRecord(payload) || !validProjectState(payload.musicalState) ||
+        (payload.format !== undefined && payload.format !== 'helium-studio-project') ||
+        (payload.version !== undefined && payload.version !== 1)) {
       return { ok: false, error: 'Invalid .helium.json project file.' };
+    }
+    const takes = payload.takes === undefined ? [] : payload.takes;
+    if (!Array.isArray(takes) || !takes.every((take) => isRecord(take) &&
+        typeof take.name === 'string' && take.name.trim() && validProjectState(take.state))) {
+      return { ok: false, error: 'Invalid saved takes in project file.' };
+    }
+    const nextTakes = new Map(takes.map((t) => [t.name.toLowerCase(), structuredClone(t)]));
+    if (nextTakes.size !== takes.length) {
+      return { ok: false, error: 'Duplicate take names in project file.' };
     }
     if (recordHistory) {
       this.pushHistory('Load project (.helium.json)');
@@ -1350,14 +1387,7 @@ export class StudioSession extends EventEmitter {
       },
     });
 
-    if (Array.isArray(payload.takes)) {
-      this.takes.clear();
-      for (const t of payload.takes) {
-        if (t?.name && t?.state) {
-          this.takes.set(t.name.toLowerCase(), structuredClone(t));
-        }
-      }
-    }
+    this.takes = nextTakes;
 
     this.refreshVisualEnergy();
     if (!silent) {

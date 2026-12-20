@@ -200,4 +200,32 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.equal(engine.activeVoices.length, 3);
     assert.equal(stolenCount, 2, 'Oldest voices should be stolen cleanly once track cap is reached');
   });
+
+  it('#14: a rejected project leaves music, takes, undo and redo intact', () => {
+    const session = new StudioSession();
+    session.loadPreset('french-house');
+    session.saveTake({ name: 'Original' });
+    session.sessionControl({ bpm: 115 });
+    session.undo();
+    const original = session.captureMusicalState();
+    const history = session.getHistorySummary();
+    const project = new StudioSession().exportProjectJson();
+    const take = { name: 'Take', state: project.musicalState };
+    let updates = 0;
+    session.on('state', () => updates++);
+    for (const bad of [
+      { musicalState: 'not a session' },
+      { musicalState: { tracks: { lead: null } } },
+      { musicalState: { tracks: { lead: { name: 'lead', notes: [null] } } } },
+      { ...project, version: 2 },
+      { ...project, takes: [take, { ...take, name: 123 }] },
+      { ...project, takes: [take, { ...take, name: 'TAKE' }] },
+      { ...project, takes: [{ ...take, state: { tracks: [] } }] },
+    ]) {
+      assert.equal(session.importProjectJson(bad).ok, false);
+      assert.deepEqual(session.captureMusicalState(), original);
+      assert.deepEqual(session.getHistorySummary(), history);
+    }
+    assert.equal(updates, 0);
+  });
 });
