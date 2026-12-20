@@ -96,9 +96,23 @@ export function computeFrameStats(buf) {
   return { rms, zcr, isSpeechFrame };
 }
 
+// A click or a clipped syllable followed by silence can sound like a whole
+// word to the recognizer. Measure active time, not the padded clip length.
+export function hasSustainedInput(levels) {
+  let peak = 0;
+  for (const frame of levels) peak = Math.max(peak, frame.rms);
+  const floor = Math.max(0.002, peak * 0.04);
+  let activeMs = 0;
+  for (const { rms, ms } of levels) {
+    if (rms >= floor) activeMs += ms;
+  }
+  return activeMs >= 160;
+}
+
 export class StudioEars {
   constructor({
     onVoiceAudio,
+    onSpeaking,
     onInterim,
     onSpeechStatus,
     onHumNote,
@@ -108,6 +122,7 @@ export class StudioEars {
     getBpm,
   }) {
     this.onVoiceAudio = onVoiceAudio || (() => {});
+    this.onSpeaking = onSpeaking || (() => {});
     this.onInterim = onInterim || (() => {});
     this.onSpeechStatus = onSpeechStatus || (() => {});
     this.onHumNote = onHumNote || (() => {});
@@ -127,7 +142,6 @@ export class StudioEars {
     this.talkStartTime = 0;
     this.heardVoiceInClip = false;
     this.speechFrames = 0;
-    this.peakRms = 0;
     this.lastVoiceTime = 0;
 
     // Live vocal take recording state (#10)
@@ -198,9 +212,10 @@ export class StudioEars {
 
     this.speechActive = true;
     this.talkStartTime = performance.now();
+    this.levels = [];
+    let previousFrame = this.talkStartTime;
     this.heardVoiceInClip = false;
     this.speechFrames = 0;
-    this.peakRms = 0;
     this.lastVoiceTime = this.talkStartTime;
 
     this.talkRecorder.start(150);
@@ -212,16 +227,18 @@ export class StudioEars {
       this.talkAnalyser.getFloatTimeDomainData(buf);
       const { rms, isSpeechFrame } = computeFrameStats(buf);
       const now = performance.now();
+      this.levels.push({ rms, ms: Math.min(50, now - previousFrame) });
+      previousFrame = now;
       const elapsedSec = ((now - this.talkStartTime) / 1000).toFixed(1);
 
       const bars = Math.min(8, Math.round(rms * 55));
       const meter = '█'.repeat(bars) + '░'.repeat(8 - bars);
       this.onInterim(`🎙 Recording ${elapsedSec}s [${meter}] — pause or press M to send`);
 
-      if (rms > this.peakRms) this.peakRms = rms;
       if (isSpeechFrame) {
         this.speechFrames++;
         if (this.speechFrames >= 3) {
+          if (!this.heardVoiceInClip) this.onSpeaking(true);
           this.heardVoiceInClip = true;
           this.lastVoiceTime = now;
         }
@@ -243,10 +260,11 @@ export class StudioEars {
   stopSpeech(sendAudio = true) {
     if (!this.speechActive) return;
     this.speechActive = false;
+    this.onSpeaking(false);
 
     if (this.talkRaf) cancelAnimationFrame(this.talkRaf);
     const durationMs = Math.max(100, Math.round(performance.now() - this.talkStartTime));
-    const hasSpeech = this.heardVoiceInClip || (this.speechFrames >= 3 && this.peakRms > 0.028);
+    const hasSpeech = this.heardVoiceInClip && hasSustainedInput(this.levels);
     const recorder = this.talkRecorder;
     const stream = this.talkStream;
     const ctx = this.talkCtx;
@@ -266,7 +284,7 @@ export class StudioEars {
 
         // Issue #2: Client-side silence / accidental click gate before upload
         if (sendAudio && !hasSpeech) {
-          this.onInterim('🎙 Silence / click ignored locally');
+          this.onInterim('Too little speech. Try the full command again.');
           setTimeout(() => {
             this.onInterim('');
           }, 1800);
