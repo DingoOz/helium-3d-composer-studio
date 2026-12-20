@@ -74,6 +74,10 @@ const bootTime = performance.now();
 
 const visualizer = new StudioVisualizer(canvas);
 const drawer = new StudioDrawer(studioDrawerEl, {
+  onToggle: (open) => {
+    btnDrawer.classList.toggle('active', open);
+    btnDrawer.setAttribute('aria-expanded', String(open));
+  },
   onDirectTool: (tool, args) => {
     ensureAudioUnlocked();
     sendWs({ type: 'direct_tool', tool, args });
@@ -635,8 +639,7 @@ projectFileInput.addEventListener('change', async () => {
 });
 
 btnDrawer.addEventListener('click', () => {
-  const open = drawer.toggle();
-  btnDrawer.classList.toggle('active', open);
+  drawer.toggle();
 });
 
 promptForm.addEventListener('submit', async (e) => {

@@ -791,7 +791,11 @@ body.projection-mode .studio-drawer {
   overflow: hidden;
 }
 
-.studio-drawer.hidden {
+.studio-drawer.hidden,
+.drawer-mixer.hidden,
+.drawer-pianoroll.hidden,
+.quantize-badge.hidden,
+input[type='file'].hidden {
   display: none;
 }
 
