@@ -10,6 +10,7 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 ## Architecture (TOS-Compliant)
 
 - **Unmodified `agy` CLI (`server/agyBridge.mjs`)**: Spawns `agy --model gemini-helium-low --input-format stream-json --output-format stream-json`. Never reads, extracts, or proxies OAuth tokens — `agy` owns authentication, conversation history, and tool execution.
+- **Ollama bridge (`server/ollamaBridge.mjs`)**: Optional replacement for `agy`. Sends requests to your Ollama server and runs the tools the model picks on the same MCP server.
 - **Workspace Plugin & Streamable HTTP MCP Server (`.agents/plugins/helium-daw/` + `server/mcp.mjs`)**: Automatically registers the `helium-daw` MCP server (`http://127.0.0.1:4321/mcp`) and live-jam rules (`rules/AGENTS.md`) inside `agy`.
 - **Live DAW Session Engine (`server/session.mjs` & `server/musicTheory.mjs`)**: Maintains shared key, BPM, bar window, chord progression, tracks, synth patches, and `JSON_STREAM` event history without restarting the loop on edits.
 - **Browser Studio Frontend (`public/`)**:
@@ -35,12 +36,14 @@ The dry microphone take stays in the recording tab. WAV mix and stem exports inc
 ## Prerequisites
 
 - **Node.js 20+**
-- **Google Antigravity CLI (`agy`)** signed in via `agy login` for open-ended composition. Perform supports the quick commands above without it.
+- For open-ended composition, one of these. Perform supports the quick commands above without either.
+  - **Google Antigravity CLI (`agy`)** signed in via `agy login`
+  - **An [Ollama](https://ollama.com) server** with a model that supports tools
 - The browser sends 16 kHz mono WAV directly. Install `ffmpeg` for clients that send compressed audio.
 
 ## Quick Start
 
-1. For open-ended prompts, sign in to Antigravity CLI (`agy login`).
+1. For open-ended prompts, sign in to Antigravity CLI (`agy login`) or have an Ollama server running.
 2. Install dependencies:
    ```bash
    npm install
@@ -69,6 +72,18 @@ For short music commands, whisper.cpp gets a studio vocabulary hint. To choose a
 Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads. Choose **Local Fast STT Only** to keep mic audio local when the recognizer fails. Auto mode can fall back to native audio. Recognized text is still sent to the composer.
 
 For optional local voice controls, set `"quickVoice": true` in the host's gitignored `.studio-config.json` and restart. After local transcription, simple requests like “add a drum beat”, “add a bass line”, “pause” and “play” use the studio controls directly. Drum and bass requests regenerate those parts using the current patches. “Slow the beat down a little bit” reduces the tempo by 4 BPM. “Speed it up” raises it by 8 BPM. You can also specify an exact tempo, such as “set the tempo to 124 BPM”. Compound requests and edits during a pending composer turn follow the normal queue.
+
+### Use your own Ollama server instead of `agy`
+
+No Google account is needed for this.
+
+1. Open **⚙ Setup** and set **Composer** to **Ollama**.
+2. Enter the server address, for example `my-server` or `http://my-server:11434`. The default is `http://127.0.0.1:11434`.
+3. Pick a model and click **Test & Connect**. The list only shows models that support tools. Names ending in `cloud` run on Ollama's servers, not on yours.
+
+In the model selector, low and medium answer directly. High and xhigh let the model think first.
+
+Ollama does not listen to audio, so voice commands need local speech recognition such as whisper.cpp (see above). **Language you speak** in Setup sets the language for speech recognition and for the replies. Languages other than English need a multilingual model such as `ggml-large-v3-turbo-q5_0.bin`, set as `whisperModel`. For a language that is not in the list, set its two-letter code as `"language"` in `.studio-config.json`.
 
 ## Controls & Keyboard Shortcuts
 

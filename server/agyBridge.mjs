@@ -4,6 +4,9 @@
 
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const OLLAMA_BRIDGE = fileURLToPath(new URL('./ollamaBridge.mjs', import.meta.url));
 
 // agy names workspace MCP servers <plugin>_<server>. Keep this list explicit:
 // adding a tool to the server must not automatically grant it permission.
@@ -134,13 +137,14 @@ export function isCasualChatter(transcript) {
 }
 
 export class AgyBridge {
-  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy', chatterFilter = true, allowDawTools = false } = {}) {
+  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy', chatterFilter = true, allowDawTools = false, ollama = null } = {}) {
     this.session = session;
     this.cwd = cwd;
     this.agyBin = agyBin || 'agy';
     this.model = ALLOWED_MODELS.has(model) ? model : 'gemini-helium-low';
     this.chatterFilter = chatterFilter !== false;
     this.allowDawTools = allowDawTools === true;
+    this.ollama = ollama; // { url, model, language } runs on Ollama instead of agy
     this.proc = null;
     this.queue = [];
     this.inFlight = null;
@@ -168,6 +172,20 @@ export class AgyBridge {
     return args;
   }
 
+  _launchSpec() {
+    if (!this.ollama) return { bin: this.agyBin, args: this._launchArgs(), env: process.env };
+    return {
+      bin: process.execPath,
+      args: [OLLAMA_BRIDGE, '--model', this.model],
+      env: {
+        ...process.env,
+        HELIUM_OLLAMA_URL: this.ollama.url,
+        HELIUM_OLLAMA_MODEL: this.ollama.model,
+        HELIUM_LANGUAGE: this.ollama.language || 'en',
+      },
+    };
+  }
+
   start() {
     if (this.proc) return;
     this.starting = true;
@@ -177,16 +195,18 @@ export class AgyBridge {
 
     this.session.setAgyStatus({
       model: this.model,
+      ollamaModel: this.ollama?.model || null,
       agyBin: this.agyBin,
       connected: false,
       thinking: false,
       lastError: null,
     });
 
-    const proc = spawn(this.agyBin, this._launchArgs(), {
+    const { bin, args, env } = this._launchSpec();
+    const proc = spawn(bin, args, {
       cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: process.env,
+      env,
     });
     this.proc = proc;
 
@@ -218,6 +238,10 @@ export class AgyBridge {
     proc.on('close', (code, signal) => {
       if (this.proc !== proc) return;
       const stderrTail = stderrBuf.trim().slice(-260);
+      if (this.ollama) {
+        this._disconnect(`The Ollama bridge exited (code ${code ?? signal}). ${stderrTail}`.trim());
+        return;
+      }
       const authHint =
         /login|auth|credential|unauthenticated|sign in/i.test(stderrTail)
           ? ' Run `agy login` in your terminal, then click Reconnect.'
@@ -255,8 +279,12 @@ export class AgyBridge {
     }
   }
 
-  configure({ agyBin, model, chatterFilter } = {}) {
+  configure({ agyBin, model, chatterFilter, ollama } = {}) {
     let needsRestart = false;
+    if (ollama !== undefined) {
+      if (['url', 'model', 'language'].some((key) => ollama?.[key] !== this.ollama?.[key])) needsRestart = true;
+      this.ollama = ollama;
+    }
     if (typeof chatterFilter === 'boolean') {
       this.chatterFilter = chatterFilter;
     }
