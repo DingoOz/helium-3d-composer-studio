@@ -239,6 +239,7 @@ export const DAW_TOOLS = [
             delay: { type: 'number' },
             chorus: { type: 'number' },
             drive: { type: 'number' },
+            vocalMode: { type: 'string', enum: ['dry', 'tune', 'harmony', 'vocoder'], description: 'Recorded vocals only. Tune and harmony follow the session key.' },
             sidechain: { type: 'number', description: 'Kick-triggered sidechain ducking depth (0.0 to 1.0).' },
             eqLow: { type: 'number', description: 'Low shelf EQ in dB (-12 to +12).' },
             eqMid: { type: 'number', description: 'Mid peaking EQ in dB (-12 to +12).' },
@@ -616,6 +617,8 @@ export function executeDawTool(session, name, args = {}) {
       return session.setArrangement(args);
     case 'compose_switch_section':
       return session.switchSection(args);
+    case 'compose_clean_mix':
+      return session.cleanMix();
     case 'compose_edit_notes':
       return session.editTrackNotes(args);
     case 'vocals_register_take':

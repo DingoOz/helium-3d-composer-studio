@@ -1,4 +1,5 @@
 // Main frontend controller for Helium · 3D Composer Studio
+import { initPerformance } from './performance.js';
 import { StudioAudioEngine } from './audioEngine.js';
 import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
 import { StudioEars } from './ears.js';
@@ -168,6 +169,7 @@ function formatActionSummary(i) {
       if (i.voicing) return `${i.track || 'Harmony'} voicing: ${i.voicing}`;
       if (i.fx && Object.keys(i.fx).length > 0) return `Updated ${i.track || 'track'} FX`;
       return i.inst ? `${i.track || 'Track'} → ${i.inst.replace(/_/g, ' ')}` : `Updated ${i.track || 'track'}`;
+    case 'compose.clean_mix': return 'Clean mix applied';
     case 'transcribe.vocal_melody':
       return `Transcribed melody (${i.track || 'topLine'})`;
     case 'session.control':
@@ -653,7 +655,7 @@ function showCommandReply(data) {
     voiceUi.outcomeKind = '';
   } else if (response) {
     const cleanReply = response.replace(/^Transcript:\s*"[^"]*"\s*\|?\s*/i, '').trim();
-    caption = cleanReply ? `Helium: ${cleanReply}` : '';
+    caption = cleanReply ? (data.direct ? cleanReply : `Helium: ${cleanReply}`) : '';
   } else {
     caption = 'Helium returned no reply. Check the tracks before retrying.';
   }
@@ -696,6 +698,7 @@ function connectWs() {
       renderHistoryControls();
       renderTracks();
       drawer.updateState(state);
+      performanceStudio.sync();
       renderStreamLog(state.streamLog || []);
       updateStatusPill();
     } else if (msg.type === 'stream') {
@@ -742,7 +745,9 @@ function connectWs() {
   };
 }
 
+const performanceStudio = initPerformance(audio, sendWs, () => state, updateStatusPill);
 function sendWs(payload) {
+  if (payload.type === 'voice_prompt') payload.performance = performanceStudio.enabled;
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload));
   }
@@ -1078,6 +1083,8 @@ function updateStatusPill() {
       ? (voiceUi.speaking ? ' · 🟢 Hearing you' : ' · 🎙 Listening')
       : '';
     statusText.textContent = `Helium · ${agy.model || 'gemini-helium-low'} ready${micLabel}`;
+  } else if (performanceStudio.enabled) {
+    statusText.textContent = 'Perform · Quick controls ready · Connect agy for open-ended prompts';
   } else if (agy.lastError) {
     statusText.textContent = `agy: ${agy.lastError}`;
   } else {
@@ -1108,7 +1115,7 @@ const ears = new StudioEars({
     renderVoiceBar();
   },
   onVoiceAudio: async (blob, durationMs, signal) => {
-    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
+    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}&performance=${Number(performanceStudio.enabled)}`, {
       method: 'POST',
       headers: { 'Content-Type': blob.type },
       body: blob,
@@ -1174,7 +1181,7 @@ const ears = new StudioEars({
     sendWs({ type: 'pitch_preview', ...noteObj });
   },
   onHumFinished: (notes) => {
-    interimCaption.textContent = `Sending ${notes.length} hummed notes to Gemini Helium…`;
+    interimCaption.textContent = `Sending ${notes.length} hummed notes to the studio…`;
     sendWs({
       type: 'voice_prompt',
       transcript: `Transcribe my hummed melody (${notes.length} notes) onto topLine.`,
@@ -1896,7 +1903,10 @@ function closeSetupModal() {
 
 btnSetup.addEventListener('click', openSetupModal);
 setupCloseBtn.addEventListener('click', closeSetupModal);
-setupSkipBtn.addEventListener('click', closeSetupModal);
+setupSkipBtn.addEventListener('click', () => {
+  closeSetupModal();
+  performanceStudio.enable(true);
+});
 
 function openHelpModal() {
   toggleMicPopover(false);
@@ -2078,6 +2088,7 @@ window.addEventListener('keydown', async (e) => {
 // 60fps render loop + live clock
 function animate() {
   requestAnimationFrame(animate);
+  visualizer?.projectScore(performanceStudio.enabled ? audio.state : null, audio.transportBeat());
   visualizer?.render(audio.getAudioMetrics());
   streamClock.textContent = `${((performance.now() - bootTime) / 1000).toFixed(2)}s`;
 }

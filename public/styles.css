@@ -1824,3 +1824,40 @@ input[type='file'].hidden {
   accent-color: var(--cyan);
 }
 
+
+/* Performance mode keeps the transport, input dock and projection shortcuts. */
+.perform-chip, body.performing .json-stream-panel, body.performing .tracks-rail,
+body.projection-mode #performance { display: none; }
+body.performing .perform-chip { display: inline-flex; }
+#performance:not([hidden]) {
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-self: center;
+  width: min(1060px, 100%);
+  height: min(440px, 100%);
+  min-height: 0;
+  overflow: auto;
+  pointer-events: auto;
+  background: linear-gradient(140deg, #090d23dd, #120b21c9);
+  border: 1px solid #a6caff42;
+  border-radius: 18px;
+  backdrop-filter: blur(12px);
+}
+.performance-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  color: #cee3ff;
+  font: 12px var(--mono);
+}
+#performance-cue { flex: 1; accent-color: var(--cyan); }
+#performance-score { width: 100%; min-height: 100px; flex: 1; touch-action: none; cursor: crosshair; }
+#btn-perform[aria-pressed=true] { color: var(--cyan); border-color: var(--cyan); }
+@media (max-width: 740px), (max-height: 650px) {
+  #performance-help { display: none; }
+  .performance-tools { font-size: 10px; gap: 4px; padding: 4px; }
+}

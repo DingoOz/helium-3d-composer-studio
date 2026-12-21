@@ -250,11 +250,62 @@ export class StudioAudioEngine {
     const arrayBuf = await blob.arrayBuffer();
     const decoded = await this.ctx.decodeAudioData(arrayBuf);
     this.vocalBuffer = decoded;
+    this._refreshVocal(this.state);
     this.vocalMeta = { bars, latencyCompMs: Math.max(0, Number(latencyCompMs) || 0) };
     return { durationSec: decoded.duration, bars, latencyCompMs: this.vocalMeta.latencyCompMs };
   }
 
+  // Cache one rendered take per engine. Changing modes never modifies the dry recording.
+  prepareVocal(state) {
+    const raw = this.vocalBuffer;
+    const mode = state?.tracks?.vocals?.fx?.vocalMode;
+    const key = state?.session;
+    const current = this.vocalRender;
+    if (current && current.raw === raw && current.mode === mode && current.key === key) return current.ready;
+    current?.cancel();
+    this.vocalRender = null;
+    if (!raw || !['tune', 'harmony', 'vocoder'].includes(mode)) return Promise.resolve(raw);
+
+    const job = { raw, key, mode };
+    const worker = new Worker(new URL('./vocalWorker.js', import.meta.url), { type: 'module' });
+    job.ready = new Promise((resolve, reject) => {
+      job.cancel = () => {
+        worker.terminate();
+        reject(new Error('Vocal processing interrupted by a take or effect change.'));
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        reject(new Error('Could not process this vocal take.'));
+      };
+      worker.onmessage = ({ data }) => {
+        worker.terminate();
+        job.buffer = this.ctx.createBuffer(1, raw.length, raw.sampleRate);
+        job.buffer.copyToChannel(data, 0);
+        resolve(job.buffer);
+      };
+    });
+    this.vocalRender = job;
+    const samples = raw.getChannelData(0).slice();
+    worker.postMessage({ samples, rate: raw.sampleRate, key, mode }, [samples.buffer]);
+    return job.ready;
+  }
+
+  _refreshVocal(state) {
+    const previous = this.vocalRender;
+    const ready = this.prepareVocal(state);
+    const job = this.vocalRender;
+    if (previous === job) return;
+    this.onVocalEffect?.(job ? 'Processing vocal loop…' : '');
+    ready.then(() => {
+      if (job && this.vocalRender === job) this.onVocalEffect?.('Vocal ready for the next loop.');
+    }).catch(err => {
+      if (this.vocalRender === job) this.onVocalEffect?.(err.message);
+    });
+  }
+
   clearVocalAudio() {
+    this.vocalRender?.cancel();
+    this.vocalRender = null;
     this.vocalBuffer = null;
     this._stopVocalPlayback();
   }
@@ -307,6 +358,7 @@ export class StudioAudioEngine {
     if (!newState) return;
     // A scheduled buffer keeps playing independently of the transport tick.
     if (!newState.playing) this._stopVocalPlayback();
+    if (this.vocalBuffer && newState.tracks?.vocals) this._refreshVocal(newState);
     if (!this.state) {
       this.state = newState;
       this._syncAllTrackBusses();
@@ -460,6 +512,16 @@ export class StudioAudioEngine {
       const chorusDepth = ctx.createGain();
       chorusDepth.gain.value = 0.003;
       const chorusWet = ctx.createGain();
+      // Opposite polarity on the delayed branch adds width and cancels in mono.
+      const width = ctx.createGain();
+      width.gain.value = 0;
+      const invert = ctx.createGain();
+      invert.gain.value = -1;
+      const stereo = ctx.createChannelMerger(2);
+      chorusDelay.connect(width);
+      width.connect(stereo, 0, 0);
+      width.connect(invert);
+      invert.connect(stereo, 0, 1);
       chorusWet.gain.value = 0.0;
       chorusLfo.connect(chorusDepth);
       chorusDepth.connect(chorusDelay.delayTime);
@@ -478,6 +540,10 @@ export class StudioAudioEngine {
       // Persistent FX sends
       const revSend = ctx.createGain();
       const delSend = ctx.createGain();
+      // The first attack should not leak into either effect at unity gain.
+      revSend.gain.value = (track.fx?.reverb ?? 0.2) * 0.75;
+      delSend.gain.value = (track.fx?.delay ?? 0.1) * 0.6;
+      input.gain.value = Math.max(0, Math.min(1, track.fx?.trim ?? 1));
 
       headOut.connect(eqLow);
       eqLow.connect(eqMid);
@@ -488,6 +554,7 @@ export class StudioAudioEngine {
       shaper.connect(chorusDelay);
       chorusDelay.connect(chorusWet);
       chorusWet.connect(sidechainGain);
+      stereo.connect(sidechainGain);
 
       sidechainGain.connect(gainNode);
       if (panner) {
@@ -509,6 +576,7 @@ export class StudioAudioEngine {
         eqHigh,
         shaper,
         chorusWet,
+        width,
         sidechainGain,
         gainNode,
         panner,
@@ -533,6 +601,8 @@ export class StudioAudioEngine {
     const targetGain = silenced ? 0.0001 : Math.max(0.0001, Math.min(1.25, track.gain ?? 0.75));
 
     bus.role = track.role || bus.role;
+    bus.input.gain.setTargetAtTime(Math.max(0, Math.min(1, fx.trim ?? 1)), now, 0.015);
+    bus.width.gain.setTargetAtTime(Math.max(0, Math.min(0.6, fx.width ?? 0)), now, 0.02);
     bus.gainNode.gain.setTargetAtTime(targetGain, now, 0.015);
     if (bus.panner) {
       bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, track.pan ?? 0)), now, 0.02);
@@ -701,6 +771,22 @@ export class StudioAudioEngine {
     }
   }
 
+  transportBeat() {
+    if (!this.state?.playing || !this.ctx) return this.getPlaybackPosition().beat;
+    if (!this.currentStep && !this.lastScheduledStep && this.nextStepTime > this.ctx.currentTime) return 0;
+    const beats = this.state.bars * 4;
+    const position = this.currentStep / 4 - (this.nextStepTime - this.ctx.currentTime) * this.state.bpm / 60;
+    return ((position % beats) + beats) % beats;
+  }
+
+  cueBeat(beat) {
+    if (!this.state || !this.ctx || !Number.isFinite(beat)) return;
+    this._stopVocalPlayback();
+    this.currentStep = Math.max(0, Math.min(this.state.bars * 16 - 1, Math.round(beat * 4)));
+    this.lastScheduledStep = this.currentStep;
+    this.nextStepTime = this.ctx.currentTime + this.scheduleAheadSec;
+  }
+
   getPlaybackPosition(stepOverride = null) {
     const totalBars = Math.max(1, Number(this.state?.bars) || 4);
     const totalSteps = totalBars * 16;
@@ -757,7 +843,7 @@ export class StudioAudioEngine {
     }
 
     const src = this.ctx.createBufferSource();
-    src.buffer = this.vocalBuffer;
+    src.buffer = this.vocalRender?.buffer || this.vocalBuffer;
     src.connect(bus.input);
     const offsetSec = Math.min(
       Math.max(0, (this.vocalMeta.latencyCompMs || 0) / 1000),

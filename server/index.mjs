@@ -295,14 +295,14 @@ const server = http.createServer(async (req, res) => {
               return;
             }
             const promptRes = await agyBridge.sendVoicePrompt(localRes.text, {
-              quickVoice: localCfg.quickVoice === true,
+              quickVoice: localCfg.quickVoice === true || url.searchParams.get('performance') === '1',
               source: `local_stt:${localRes.backend}`,
               micEntry,
             });
             const finished = session.finishMicPrompt(micEntry, promptRes);
             const permissionHint = Boolean(
               !agyBridge.allowDawTools &&
-              !promptRes.filtered &&
+              !promptRes.filtered && !promptRes.direct &&
               finished.status === 'No action',
             );
             res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -428,6 +428,7 @@ wss.on('connection', (ws) => {
         const res = await agyBridge.sendVoicePrompt(transcript, {
           source: msg.source || 'voice_engine',
           humNotes: msg.humNotes || null,
+          quickVoice: msg.performance === true || localCfg.quickVoice === true,
         });
         const entry = res?.streamEntryId
           ? session.streamLog.find((e) => e.id === res.streamEntryId)

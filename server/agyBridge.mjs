@@ -249,7 +249,8 @@ export class AgyBridge {
         proc.stdin.end();
       } catch {}
       try {
-        proc.kill('SIGTERM');
+        // A failed offline launch has no child PID to signal.
+        if (proc.pid) proc.kill('SIGTERM');
       } catch {}
     }
   }
@@ -434,8 +435,36 @@ export class AgyBridge {
   // Only unambiguous, complete commands go to the existing manual controls.
   // Preserve the current patches. Leave qualifiers and multi-part edits to agy.
   quickControl(transcript) {
-    const command = String(transcript).trim().toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ');
+    const command = String(transcript).trim().toLowerCase().replace(/^let['’]?s /, '').replace(/[.!]+$/, '').replace(/\s+/g, ' ');
     const { tracks, bpm } = this.session.state;
+    const edit = (action, message) => () => {
+      const result = action();
+      return result.ok ? message : result.error;
+    };
+    if (/^(?:we want|add|play|give me) (?:some |a )?(?:disco )?chords$/.test(command)) {
+      return edit(() => this.session.generateHarmony(command.includes('disco') ? { style: 'disco' } : {}), 'Chords added.');
+    }
+    if (/^(?:we want them to be kind of|make it) disco-?y?$/.test(command)) {
+      return edit(() => this.session.setStyle({ style: 'disco', includeDrums: false }), 'Disco groove.');
+    }
+    if (/^d minor (?:7|seven),? (?:2|two) bars,? into f major (?:7|seven),? into g$/.test(command)) {
+      return edit(() => this.session.setProgression({
+        key: 'D minor', chords: [{ chord: 'Dm7', bars: 2 }, 'Fmaj7', 'G'],
+      }), 'Dm7 → Fmaj7 → G');
+    }
+    if (/^(?:can you change the chords to more like an organ sound\??|(?:switch|change) (?:the chords )?to (?:an )?organ)$/.test(command) &&
+        tracks.harmony?.role === 'harmony') {
+      return edit(() => this.session.setPatch({ track: 'harmony', instrument: 'organ' }), 'Organ on chords.');
+    }
+    if (/^add (?:an? )?(?:sparkling )?(?:arp|arpeggiator|arpeggiator type thing, sparkling on top of everything)$/.test(command)) {
+      return edit(() => this.session.generateArp({}), 'Arpeggiator added.');
+    }
+    if (/^clean (?:up )?(?:the )?mix$/.test(command)) return edit(() => this.session.cleanMix(), 'Clean mix applied.');
+    if (command === 'undo' || command === 'redo') return edit(() => this.session[command](), command);
+    const vocal = /^(dry|tune|harmony|vocoder) vocals?$/.exec(command);
+    if (vocal) return edit(() => this.session.setPatch({
+      track: 'vocals', fx: { vocalMode: vocal[1] },
+    }), 'Vocal mode: ' + vocal[1]);
     const target = tempoTarget(command, bpm);
     if (target !== null) {
       return () => {
@@ -494,8 +523,13 @@ export class AgyBridge {
       ...(humNotes ? { notes: humNotes } : {}),
     });
 
-    if (quickVoice && !humNotes && !this.inFlight && !this.queue.length) {
-      const run = this.quickControl(transcript);
+    if (quickVoice && !this.inFlight && !this.queue.length) {
+      const run = Array.isArray(humNotes) && humNotes.length
+        ? () => {
+            this.session.transcribeVocalMelody({ notes: humNotes });
+            return 'Added ' + humNotes.length + ' notes to the lead.';
+          }
+        : !humNotes && this.quickControl(transcript);
       if (run) {
         this.session.setActivePromptEventId(streamEntry.id);
         try {

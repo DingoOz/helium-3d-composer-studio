@@ -200,8 +200,9 @@ export async function renderSessionOffline(
         const src = offlineCtx.createBufferSource();
         src.buffer = vocalBuffer;
         src.connect(bus.input);
-        const offsetSec = Math.max(0, (vocalMeta?.latencyCompMs || 0) / 1000);
-        src.start(repStart, offsetSec, Math.min(loopSec, Math.max(0.1, vocalBuffer.duration - offsetSec)));
+        const offsetSec = Math.min(Math.max(0, (vocalMeta?.latencyCompMs || 0) / 1000),
+          Math.max(0, vocalBuffer.duration - 0.1));
+        src.start(repStart, offsetSec, Math.min(loopSec, vocalBuffer.duration - offsetSec));
         continue;
       }
       for (const note of track.notes || []) {
@@ -227,7 +228,7 @@ export function downloadMidiFile(loops = 1) {
 export async function exportStereoWavMixdown(state, audioEngine, loops = 1) {
   const rendered = await renderSessionOffline(state, {
     loops,
-    vocalBuffer: audioEngine?.vocalBuffer || null,
+    vocalBuffer: await audioEngine?.prepareVocal?.(state) ?? audioEngine?.vocalBuffer ?? null,
     vocalMeta: audioEngine?.vocalMeta || null,
     customDrumSamples: audioEngine?.customDrumSamples || null,
   });
@@ -251,7 +252,7 @@ export async function exportIndividualStemsZip(state, audioEngine, loops = 1) {
     const rendered = await renderSessionOffline(state, {
       onlyTrackName: track.name,
       loops,
-      vocalBuffer: audioEngine?.vocalBuffer || null,
+      vocalBuffer: await audioEngine?.prepareVocal?.(state) ?? audioEngine?.vocalBuffer ?? null,
       vocalMeta: audioEngine?.vocalMeta || null,
       customDrumSamples: audioEngine?.customDrumSamples || null,
     });
