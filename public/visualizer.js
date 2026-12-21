@@ -545,6 +545,46 @@ export class StudioVisualizer {
     }
   }
 
+  // A single instanced mesh for the upcoming two bars, anchored to transport
+  // time. Each part has its own lane, with note lengths drawn along depth.
+  projectScore(state, beat) {
+    if (!state) {
+      if (this.score) this.score.visible = false;
+      return;
+    }
+    if (!this.score) {
+      this.score = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 512);
+      this.score.frustumCulled = false;
+      this.scoreMatrix = new THREE.Matrix4();
+      this.scoreColor = new THREE.Color();
+      this.scene.add(this.score);
+    }
+    const mesh = this.score;
+    const tracks = Object.values(state.tracks);
+    const solo = tracks.some(t => t.solo);
+    const parts = tracks.filter(t => !t.muted && (!solo || t.solo) && t.notes?.length);
+    const length = state.bars * 4;
+    let count = 0;
+    for (const [lane, track] of parts.entries()) {
+      const x = (lane - (parts.length - 1) / 2) * 2.4;
+      this.scoreColor.setHSL((0.5 + lane * 0.19) % 1, 0.9, 0.65);
+      for (const note of track.notes) {
+        const distance = (note.startBeat - beat + length) % length;
+        if (distance > 8 || count >= mesh.instanceMatrix.count) continue;
+        const depth = Math.max(0.2, note.durationBeats * 5.8);
+        const offset = (note.midi % 12 - 5.5) * 0.15;
+        this.scoreMatrix.makeScale(0.15, 0.1 + note.velocity * 0.24, depth);
+        this.scoreMatrix.setPosition(x + offset, -2 + (note.midi - 48) * 0.045, 2 - distance * 6 - depth / 2);
+        mesh.setMatrixAt(count, this.scoreMatrix);
+        mesh.setColorAt(count++, this.scoreColor);
+      }
+    }
+    mesh.count = count;
+    mesh.visible = count > 0;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
   render(metrics) {
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.elapsedTime;

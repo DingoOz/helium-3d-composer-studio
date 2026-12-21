@@ -20,15 +20,27 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
     - **Hum melody** uses autocorrelation to detect pitches and transcribe them onto `topLine`.
     - **Record loop** captures a vocal take for local playback in the recording tab.
 
+## Perform a loop
+
+Click **Perform** or choose **Continue Offline** during setup. The transport and projects are shared with the regular studio. Quick commands run locally when the composer queue is idle. Other requests still use the configured composer. For local speech recognition, choose **Local Fast STT Only** and set up a supported recognizer. Auto mode can send audio to the native provider.
+
+1. Choose **70s Disco in D minor** in Presets for a complete loop. To build from silence on first launch, undo the initial techno preset instead.
+2. Click the suggested phrases or type them. Try “We want some chords”, “Switch to organ”, “Bring in a bass line”, “Add drums” and “Add a sparkling arp”. Space starts listening.
+3. Press **H** to hum and **H** again to finish. Select the lead in the loop view. Drag a note horizontally in sixteenth-note steps or vertically in semitones. Click empty space or move the slider to cue the local transport. **F** projects the parts as lanes moving toward you.
+4. Press **V** and sing after the count-in. Select **Tune to key**, **Harmony** or **Vocoder**, or say “Tune vocals”, “Harmony vocals”, “Vocoder vocals” or “Dry vocals”. The next loop after processing uses the new sound. Tuning works best on a single clear voice. Harmony adds a diatonic third. Original keeps the normal vocal mixer chain.
+5. **Clean mix** balances existing tracks, keeps bass centered, spreads upper parts, and ducks accompaniment on kicks. Use **Undo** and **Redo** to compare without regenerating notes.
+
+The dry microphone take stays in the recording tab. WAV mix and stem exports include the selected processing. Save the audio before reloading, changing projects or replacing the take. Project files and undo history keep settings, not recorded audio.
+
 ## Prerequisites
 
 - **Node.js 20+**
-- **Google Antigravity CLI (`agy`)** signed in via `agy login`
+- **Google Antigravity CLI (`agy`)** signed in via `agy login` for open-ended composition. Perform supports the quick commands above without it.
 - The browser sends 16 kHz mono WAV directly. Install `ffmpeg` for clients that send compressed audio.
 
 ## Quick Start
 
-1. Make sure you are logged into Antigravity CLI (`agy login`).
+1. For open-ended prompts, sign in to Antigravity CLI (`agy login`).
 2. Install dependencies:
    ```bash
    npm install
@@ -46,7 +58,7 @@ New studios open with **Afterhours Techno**, an eight-bar 128 BPM groove in E mi
 
 The background `agy` process cannot answer interactive permission prompts. Check its log for `soft-denying tool confirmation "McpTool"`. With a CLI that supports `--settings`, you can opt in to Helium's music tools for the studio process only.
 
-On a trusted host, add `"allowDawTools": true` to the existing JSON object in the project's local `.studio-config.json`, or create it with `{"allowDawTools":true}`. Restart the studio. This allows connected clients to direct the 19 named studio tools, including session edits, clearing tracks, loading presets and export. It leaves global CLI settings unchanged. The option defaults to off. To revoke access, set it to `false` and restart.
+On a trusted host, add `"allowDawTools": true` to the existing JSON object in the project's local `.studio-config.json`, or create it with `{"allowDawTools":true}`. Restart the studio. This allows connected clients to direct the 20 named studio tools, including session edits, clearing tracks, loading presets and export. It leaves global CLI settings unchanged. The option defaults to off. To revoke access, set it to `false` and restart.
 
 ### Local speech recognition
 

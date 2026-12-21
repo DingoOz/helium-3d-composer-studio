@@ -711,7 +711,35 @@ export class StudioSession extends EventEmitter {
     return { ok: true, track, style: s, drumKit: tr.fx.drumKit, noteCount: tr.notes.length };
   }
 
+  cleanMix() {
+    // Gain staging before saturation preserves the attack of stacked notes.
+    const profiles = {
+      // trim, fader, pan, low/mid/high dB, room, echo, width, duck
+      drums:   [0.82, 0.93, 0,    1, -1, 2, 0.085, 0,    0,    0],
+      bass:    [0.57, 0.82, 0,    1, -2, 0, 0,     0,    0,    0.34],
+      harmony: [0.41, 0.73,-0.18,-6, -2, 2, 0.29,  0.08, 0.44, 0.23],
+      arp:     [0.49, 0.49, 0.28,-8, -2, 1, 0.36,  0.34, 0.28, 0.21],
+      lead:    [0.53, 0.68, 0.08,-5,  0, 1, 0.24,  0.18, 0.17, 0.12],
+      vocals:  [0.95, 0.95, 0,   -3,  1, 2, 0.23,  0.13, 0.08, 0.07],
+    };
+    const tracks = Object.values(this.state.tracks).filter(t => Object.hasOwn(profiles, t.role));
+    if (!tracks.length) return { ok: false, error: 'Add a track first.' };
+    this.pushHistory('Clean mix');
+    for (const tr of tracks) {
+      const [trim, gain, pan, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain] = profiles[tr.role];
+      Object.assign(tr, { gain, pan });
+      tr.fx = { ...tr.fx, trim, eqLow, eqMid, eqHigh, reverb, delay, width, sidechain, drive: 0.01, chorus: 0 };
+    }
+    this.logStreamEvent({ event: 'tool.call', intent: { action: 'compose.clean_mix' } });
+    this.emitState();
+    return { ok: true };
+  }
+
   setPatch({ track = 'harmony', instrument, gain, muted, solo, pan, voicing, drumKit, fx = {} } = {}) {
+    if (fx?.vocalMode !== undefined && (!['dry', 'tune', 'harmony', 'vocoder'].includes(fx.vocalMode)
+        || this.state.tracks[track]?.role !== 'vocals')) {
+      return { ok: false, error: 'Record a vocal loop first and choose a valid vocal mode.' };
+    }
     const detail =
       instrument ||
       (typeof muted === 'boolean' ? (muted ? 'mute' : 'unmute') : typeof solo === 'boolean' ? (solo ? 'solo' : 'unsolo') : voicing || drumKit || 'fx');

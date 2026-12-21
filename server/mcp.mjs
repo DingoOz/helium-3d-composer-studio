@@ -186,6 +186,11 @@ export const DAW_TOOLS = [
     },
   },
   {
+    name: 'compose_clean_mix',
+    description: 'Balance all current tracks by role in one undo step. Adjust levels, EQ, pan, width, sends and kick ducking without changing notes or instruments.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'compose_set_patch',
     description:
       'Change the instrument patch, volume, mute/solo state, drum kit, or synth/FX settings (filterCutoff, resonance, reverb, delay, chorus, drive, sidechain, eqLow, eqMid, eqHigh, attack, release) of any track including vocals.',
@@ -239,6 +244,7 @@ export const DAW_TOOLS = [
             delay: { type: 'number' },
             chorus: { type: 'number' },
             drive: { type: 'number' },
+            vocalMode: { type: 'string', enum: ['dry', 'tune', 'harmony', 'vocoder'], description: 'Recorded vocals only. Tune and harmony follow the session key.' },
             sidechain: { type: 'number', description: 'Kick-triggered sidechain ducking depth (0.0 to 1.0).' },
             eqLow: { type: 'number', description: 'Low shelf EQ in dB (-12 to +12).' },
             eqMid: { type: 'number', description: 'Mid peaking EQ in dB (-12 to +12).' },
@@ -616,6 +622,8 @@ export function executeDawTool(session, name, args = {}) {
       return session.setArrangement(args);
     case 'compose_switch_section':
       return session.switchSection(args);
+    case 'compose_clean_mix':
+      return session.cleanMix();
     case 'compose_edit_notes':
       return session.editTrackNotes(args);
     case 'vocals_register_take':
