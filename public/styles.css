@@ -63,6 +63,7 @@ body.projection-mode .tracks-rail,
 body.projection-mode .prompt-dock,
 body.projection-mode .studio-drawer,
 body.projection-mode .visuals-panel,
+body.projection-mode .tutorial-panel,
 body.projection-mode .mic-popover {
   opacity: 0;
   pointer-events: none;
@@ -1822,5 +1823,286 @@ input[type='file'].hidden {
 
 .vis-inline-check input {
   accent-color: var(--cyan);
+}
+
+/* Floating Interactive Song Tutorial Panel */
+.tutorial-panel {
+  pointer-events: auto;
+  position: fixed;
+  top: 72px;
+  left: 22px;
+  width: min(390px, 92vw);
+  max-height: calc(100vh - 205px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--glass-strong);
+  border: 1px solid rgba(0, 240, 255, 0.34);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.6);
+  z-index: 29;
+  overflow: hidden;
+}
+
+.tutorial-panel.hidden {
+  display: none;
+}
+
+.tut-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.tut-body {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.tut-intro {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.tut-intro strong {
+  color: #f8fafc;
+}
+
+.tut-song-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tut-song-card {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-left: 3px solid var(--tut-a, var(--cyan));
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.tut-song-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--tut-a, var(--cyan));
+  transform: translateY(-1px);
+}
+
+.tut-song-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tut-song-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, var(--tut-a), var(--tut-b));
+  box-shadow: 0 0 10px var(--tut-a);
+}
+
+.tut-song-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  flex: 1;
+}
+
+.tut-song-badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.tut-song-badge.done {
+  color: var(--emerald);
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.tut-song-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--tut-a, var(--cyan));
+}
+
+.tut-song-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #cbd5e1;
+}
+
+.tut-song-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tut-song-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tut-genre-pill {
+  color: #0b0718;
+  background: var(--tut-a, var(--cyan));
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+}
+
+.tut-progress-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.tut-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.tut-step-dots {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tut-step-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.tut-step-dot:hover {
+  border-color: var(--cyan);
+  color: #ffffff;
+}
+
+.tut-step-dot.done {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.18);
+  color: var(--emerald);
+}
+
+.tut-step-dot.current {
+  border-color: var(--cyan);
+  background: rgba(0, 240, 255, 0.22);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.35);
+}
+
+.tut-step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.tut-step-kicker {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+
+.tut-step-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.tut-prompt-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 240, 255, 0.07);
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tut-prompt-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--cyan);
+}
+
+.tut-prompt-text {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #f8fafc;
+}
+
+.tut-step-tip {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.tut-prompt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.tut-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 

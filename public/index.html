@@ -33,6 +33,7 @@
             <select id="preset-select" class="pill-select" title="Launch a Starter Jam Preset">
               <option value="">✨ Presets</option>
             </select>
+            <button id="btn-tutorial" class="pill-btn" aria-controls="tutorial-panel" aria-expanded="false" title="Step-by-step interactive song tutorials (T)" aria-keyshortcuts="T">🎓 Tutorial</button>
             <button id="btn-drawer" class="pill-btn" aria-controls="studio-drawer" aria-expanded="false" title="Toggle Studio Mixer & Piano Roll Drawer (D)">🎛 Studio</button>
             <button id="btn-visuals" class="pill-btn" aria-controls="visuals-panel" aria-expanded="false" title="Customize 3D Visualizer: zoom, speed, colors, shapes (G)">🎨 Visuals</button>
             <select id="export-select" class="pill-select" title="Export MIDI / WAV / Stems or Save/Load .helium.json">
@@ -90,6 +91,18 @@
         </section>
 
         <aside id="tracks-rail" class="tracks-rail"></aside>
+
+        <!-- Floating Step-by-Step Song Tutorial Panel (hidden by default & hidden in Projection Mode) -->
+        <aside id="tutorial-panel" class="tutorial-panel hidden" aria-label="Step-by-step Song Tutorials">
+          <div class="tut-topbar">
+            <span id="tutorial-title">🎓 SONG TUTORIALS</span>
+            <div class="vis-header-actions">
+              <button type="button" id="tutorial-back-btn" class="sec-pill hidden" title="Back to all 6 songs">← Songs</button>
+              <button type="button" id="tutorial-close-btn" class="mute-btn" title="Close (T or Esc)">✕</button>
+            </div>
+          </div>
+          <div id="tutorial-body" class="tut-body"></div>
+        </aside>
 
         <!-- Floating 3D Visualizer Options Panel (hidden by default & hidden in Projection Mode) -->
         <aside id="visuals-panel" class="visuals-panel hidden" aria-label="3D Visualizer Options">
@@ -492,6 +505,7 @@
             <div><kbd>H</kbd></div><div>Hum a melody → synth lead notes</div>
             <div><kbd>V</kbd></div><div>4-beat count-in → record vocal loop</div>
             <div><kbd>D</kbd> / <kbd>G</kbd></div><div>Toggle Studio Mixer/Piano Roll / 3D Visuals</div>
+            <div><kbd>T</kbd></div><div>Open step-by-step Song Tutorials (6 genres)</div>
             <div><kbd>J</kbd> / <kbd>F</kbd></div><div>Toggle JSON Log / Full-screen Projection</div>
             <div><kbd>Ctrl</kbd>+<kbd>Z</kbd></div><div>Undo (<code>Ctrl+Shift+Z</code> to Redo)</div>
             <div><kbd>-</kbd> / <kbd>=</kbd></div><div>Zoom 3D camera out / in (or scroll wheel)</div>

@@ -3,6 +3,7 @@ import { StudioAudioEngine } from './audioEngine.js';
 import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
 import { StudioEars } from './ears.js';
 import { StudioDrawer } from './studioDrawer.js';
+import { StudioTutorials } from './tutorials.js';
 import {
   downloadMidiFile,
   exportStereoWavMixdown,
@@ -28,6 +29,8 @@ const exportSelect = document.getElementById('export-select');
 const projectFileInput = document.getElementById('project-file-input');
 const btnDrawer = document.getElementById('btn-drawer');
 const studioDrawerEl = document.getElementById('studio-drawer');
+const btnTutorial = document.getElementById('btn-tutorial');
+const tutorialPanelEl = document.getElementById('tutorial-panel');
 const btnVisuals = document.getElementById('btn-visuals');
 const visualsPanel = document.getElementById('visuals-panel');
 const visCloseBtn = document.getElementById('vis-close-btn');
@@ -554,6 +557,40 @@ try {
   statusPill.removeAttribute('title');
   statusPill.style.cursor = 'default';
 }
+const tutorials = new StudioTutorials(tutorialPanelEl, {
+  onToggle: (open) => {
+    btnTutorial?.classList.toggle('active', open);
+    btnTutorial?.setAttribute('aria-expanded', String(open));
+  },
+  onSendPrompt: async (prompt) => {
+    await ensureAudioUnlocked();
+    clearTimeout(voiceUi.hideTimer);
+    voiceUi.heard = `“${prompt}”`;
+    voiceUi.lastTranscript = prompt;
+    voiceUi.composing = true;
+    voiceUi.outcome = '';
+    voiceUi.outcomeKind = '';
+    voiceUi.canUndo = false;
+    renderVoiceBar();
+    sendWs({ type: 'voice_prompt', transcript: prompt, source: 'tutorial' });
+  },
+  onClearSession: () => {
+    cancelVocalCountIn();
+    sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true } });
+  },
+  onFeedback: (text) => {
+    clearTimeout(replyTimer);
+    interimCaption.textContent = text;
+    replyTimer = setTimeout(() => {
+      if (interimCaption.textContent === text) interimCaption.textContent = '';
+    }, 3500);
+  },
+});
+
+btnTutorial?.addEventListener('click', () => {
+  tutorials.toggle();
+});
+
 const drawer = new StudioDrawer(studioDrawerEl, {
   onToggle: (open) => {
     btnDrawer.classList.toggle('active', open);
@@ -1995,6 +2032,10 @@ window.addEventListener('keydown', async (e) => {
       ears.stopSpeech(false);
       return;
     }
+    if (tutorials.isOpen) {
+      tutorials.toggle(false);
+      return;
+    }
   }
   if (
     e.target?.closest?.('input, textarea, select, [contenteditable="true"]') ||
@@ -2066,6 +2107,8 @@ window.addEventListener('keydown', async (e) => {
     btnVocal.click();
   } else if (e.key.toLowerCase() === 'd') {
     btnDrawer.click();
+  } else if (e.key.toLowerCase() === 't') {
+    tutorials.toggle();
   } else if (e.key.toLowerCase() === 'g') {
     toggleVisualsPanel();
   } else if (e.key === '-' || e.key === '_') {
