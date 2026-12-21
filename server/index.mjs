@@ -18,6 +18,7 @@ import {
   loadLocalConfig,
   saveLocalConfig,
 } from './setup.mjs';
+import { isTrustedRequest } from './requestGuard.mjs';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -79,17 +80,12 @@ function serveFile(res, filePath) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-
-  // CORS for local convenience
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Mcp-Session-Id');
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204);
-    res.end();
+  if (!isTrustedRequest(req)) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'This request did not come from the studio.' }));
     return;
   }
+  const url = new URL(req.url || '/', `http://${req.headers.host}`);
 
   // 1. Streamable HTTP MCP Endpoint for unmodified `agy`
   if (url.pathname === '/mcp') {
@@ -392,7 +388,11 @@ const server = http.createServer(async (req, res) => {
 });
 
 // WebSocket broadcast hub
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  verifyClient: ({ req }) => isTrustedRequest(req),
+});
 
 function broadcast(msg) {
   const encoded = JSON.stringify(msg);
