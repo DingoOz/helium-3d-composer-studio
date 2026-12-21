@@ -165,10 +165,17 @@ export async function checkSetupStatus({ rootDir, port, agyBridge, session }) {
     ffmpegPath: ffmpegPath || '',
     sttFound: Boolean(sttInfo.found),
     sttBackend: sttInfo.backend || 'none',
-    sttModel: sttInfo.backend === 'whisper.cpp' ? path.basename(sttInfo.modelPath) : '',
+    sttEngine: sttInfo.backend === 'voxtype' && sttInfo.whisperModel ? 'whisper' : '',
+    sttModel: sttInfo.backend === 'whisper.cpp'
+      ? path.basename(sttInfo.modelPath)
+      : sttInfo.whisperModel
+        ? path.basename(sttInfo.whisperModel)
+        : '',
     sttPath: sttInfo.path || '',
     sttMode: cfg.sttMode || 'auto',
     chatterFilter: cfg.chatterFilter !== false,
+    allowDawTools: cfg.allowDawTools === true,
+    quickVoice: cfg.quickVoice === true,
     model: agyBridge.model,
     configuredAgyBin: cfg.agyBin || '',
     mcpUrl: `http://127.0.0.1:${port}/mcp`,

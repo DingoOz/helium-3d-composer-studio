@@ -98,6 +98,12 @@ export function computeFrameStats(buf) {
 // This module also runs in the audio rendering thread. Keep the mic off the
 // speaker graph and deliver uniform frames even when the visualizer is idle.
 const FRAME_MS = 32;
+const PRE_ROLL_FRAMES = 20; // ~640 ms lead-in so first consonants survive onset detection
+const QUIET_TIMEOUT_MS = 1050; // ~1.05 s natural pause finishes an utterance
+const TAIL_KEEP_FRAMES = 8; // ~256 ms trailing room tail; trims excess dead air for faster STT
+const MAX_CLIP_MS = 12000;
+const HPF_CUTOFF_HZ = 85;
+
 if (typeof AudioWorkletProcessor !== 'undefined') {
   class CommandInput extends AudioWorkletProcessor {
     constructor() {
@@ -124,6 +130,27 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
   registerProcessor('helium-command-input', CommandInput);
 }
 
+// Lightweight 1-pole high-pass filter (~85 Hz) to strip DC bias, mic bumps,
+// breath wind, and sub-bass speaker rumble before speech detection.
+function highPassFrame(frame, state, sampleRate = 48000) {
+  const rc = 1 / (2 * Math.PI * HPF_CUTOFF_HZ);
+  const dt = 1 / Math.max(8000, sampleRate);
+  const alpha = rc / (rc + dt);
+  const out = new Float32Array(frame.length);
+  let prevX = state.x;
+  let prevY = state.y;
+  for (let i = 0; i < frame.length; i++) {
+    const x = frame[i];
+    const y = alpha * (prevY + x - prevX);
+    out[i] = y;
+    prevX = x;
+    prevY = y;
+  }
+  state.x = prevX;
+  state.y = prevY;
+  return out;
+}
+
 // A click or a clipped syllable followed by silence can sound like a whole
 // word to the recognizer. Measure active time, not the padded clip length.
 export function hasSustainedInput(levels) {
@@ -137,11 +164,61 @@ export function hasSustainedInput(levels) {
   return activeMs >= 160;
 }
 
-// Keep a short lead-in so the first consonant survives speech detection.
-// Pauses finish an utterance, never the microphone session.
+// Active-speech RMS normalization with a soft-knee limiter so a single plosive
+// or mic pop never crushes the rest of the spoken command into whisper level.
+export function normalizeSpeechPcm(samples, sampleRate = 16000) {
+  if (!samples || samples.length === 0) return samples;
+  const winSize = Math.max(64, Math.round(sampleRate * 0.02));
+  const winRms = [];
+  let maxWinRms = 0;
+  for (let start = 0; start < samples.length; start += winSize) {
+    const end = Math.min(samples.length, start + winSize);
+    let sumSq = 0;
+    for (let i = start; i < end; i++) sumSq += samples[i] * samples[i];
+    const r = Math.sqrt(sumSq / Math.max(1, end - start));
+    winRms.push(r);
+    if (r > maxWinRms) maxWinRms = r;
+  }
+  if (maxWinRms < 0.0005) return samples;
+
+  const activeFloor = Math.max(0.003, maxWinRms * 0.18);
+  let activeSumSq = 0;
+  let activeCount = 0;
+  for (const r of winRms) {
+    if (r >= activeFloor) {
+      activeSumSq += r * r;
+      activeCount++;
+    }
+  }
+  const activeRms = activeCount > 0 ? Math.sqrt(activeSumSq / activeCount) : maxWinRms;
+  const targetRms = 0.16;
+  const gain = Math.min(14, Math.max(0.5, targetRms / Math.max(activeRms, 0.004)));
+
+  const knee = 0.82;
+  const headroom = 0.13; // soft ceiling ~0.95
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i] * gain;
+    const abs = Math.abs(v);
+    if (abs <= knee) {
+      samples[i] = v;
+    } else {
+      samples[i] = Math.sign(v) * (knee + headroom * Math.tanh((abs - knee) / headroom));
+    }
+  }
+  return samples;
+}
+
+// Keep a generous lead-in so the first consonant survives speech detection.
+// Uses dual-threshold hysteresis so soft syllables stay connected and trims
+// dead-air silence on pause without closing the microphone session.
 export class SpeechSegments {
-  constructor() {
+  constructor(sampleRate = 48000) {
+    this.sampleRate = sampleRate;
     this.noise = 0.0015;
+    this.hpfState = { x: 0, y: 0 };
+    this.lastRms = 0;
+    this.lastThreshold = 0.004;
+    this.duckCandidate = false;
     this.reset();
   }
 
@@ -149,38 +226,78 @@ export class SpeechSegments {
     this.frames = [];
     this.recent = [];
     this.speaking = false;
+    this.duckCandidate = false;
     this.quiet = 0;
+    this.speechFrames = 0;
+  }
+
+  get speechMs() {
+    return this.speechFrames * FRAME_MS;
   }
 
   push(frame) {
-    const { rms, zcr } = computeFrameStats(frame);
-    const threshold = Math.min(0.024, Math.max(0.004, this.noise * 3));
-    const voiced = rms > threshold && zcr > 0.002 && zcr < 0.4;
+    const filtered = highPassFrame(frame, this.hpfState, this.sampleRate);
+    const { rms, zcr } = computeFrameStats(filtered);
+    const startThreshold = Math.min(0.020, Math.max(0.0035, this.noise * 2.7));
+    const sustainThreshold = Math.max(0.0022, startThreshold * 0.52);
+    const voiced = this.speaking
+      ? (rms > sustainThreshold && zcr > 0.0015 && zcr < 0.65)
+      : (rms > startThreshold && zcr > 0.002 && zcr < 0.55);
+
+    this.lastRms = rms;
+    this.lastThreshold = startThreshold;
     this.frames.push(frame);
+
     if (!this.speaking) {
-      if (!voiced) this.noise += 0.04 * (Math.min(rms, 0.008) - this.noise);
-      if (this.frames.length > 14) this.frames.shift();
-      // At least three speech frames in the last six, not three isolated clicks.
+      if (!voiced) {
+        const clamped = Math.min(rms, 0.0075);
+        const rate = clamped < this.noise ? 0.08 : 0.018;
+        this.noise += rate * (clamped - this.noise);
+      }
+      if (this.frames.length > PRE_ROLL_FRAMES) this.frames.shift();
+      // At least three speech frames in the last six, not isolated clicks.
       this.recent.push(Number(voiced));
       if (this.recent.length > 6) this.recent.shift();
-      if (this.recent.reduce((sum, value) => sum + value, 0) < 3) return null;
+      const recentCount = this.recent.reduce((sum, value) => sum + value, 0);
+      // Pre-duck playback as soon as 2 voiced frames appear so speaker AEC
+      // doesn't suppress the opening word of the command.
+      this.duckCandidate = recentCount >= 2;
+      if (recentCount < 3) return null;
       this.speaking = true;
+      this.speechFrames = recentCount;
+    } else if (voiced) {
+      this.speechFrames++;
     }
+
     this.quiet = voiced ? 0 : this.quiet + 1;
-    if (this.quiet * FRAME_MS >= 950 || this.frames.length * FRAME_MS >= 12000) {
-      return this.finish();
+    if (this.quiet * FRAME_MS >= QUIET_TIMEOUT_MS) {
+      return this.finish(true);
+    }
+    if (this.frames.length * FRAME_MS >= MAX_CLIP_MS) {
+      return this.finish(false);
     }
     return null;
   }
 
-  finish() {
-    const frames = this.speaking ? this.frames : null;
+  finish(trimTail = false) {
+    if (!this.speaking) {
+      this.reset();
+      return null;
+    }
+    let frames = this.frames;
+    if (trimTail && this.quiet > TAIL_KEEP_FRAMES) {
+      const trimCount = this.quiet - TAIL_KEEP_FRAMES;
+      if (frames.length > trimCount + 4) {
+        frames = frames.slice(0, frames.length - trimCount);
+      }
+    }
     this.reset();
     return frames;
   }
 }
 
-// Match the same 16 kHz mono WAV format as the server's audio converter.
+// Match the same 16 kHz mono WAV format as the server's audio converter,
+// with high-pass conditioning and active-speech RMS normalization.
 async function encodeCommand(frames, rate) {
   const { encodeAudioBufferToWav } = await import('./wavExporter.js');
   const length = frames.length * frames[0].length;
@@ -190,14 +307,18 @@ async function encodeCommand(frames, rate) {
   const pcm = buffer.getChannelData(0);
   frames.forEach((frame, i) => pcm.set(frame, i * frame.length));
   source.buffer = buffer;
-  source.connect(context.destination);
+
+  const hpf = context.createBiquadFilter();
+  hpf.type = 'highpass';
+  hpf.frequency.value = HPF_CUTOFF_HZ;
+  hpf.Q.value = 0.707;
+
+  source.connect(hpf);
+  hpf.connect(context.destination);
   source.start();
   const rendered = await context.startRendering();
   const samples = rendered.getChannelData(0);
-  let peak = 0;
-  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
-  const gain = Math.min(8, 0.9 / Math.max(peak, 0.001));
-  for (let i = 0; i < samples.length; i++) samples[i] *= gain;
+  normalizeSpeechPcm(samples, 16000);
   return new Blob([encodeAudioBufferToWav(rendered)], { type: 'audio/wav' });
 }
 
@@ -208,19 +329,25 @@ export class StudioEars {
     onSpeaking,
     onInterim,
     onSpeechStatus,
+    onUploadState,
+    onDeadMic,
     onHumNote,
     onHumFinished,
     onVocalStatus,
     onVocalFinished,
-    getMicFilter = () => true,
+    getMicFilter = () => false,
+    getMicDeviceId = () => '',
     getBpm,
   }) {
     this.getMicFilter = getMicFilter;
+    this.getMicDeviceId = getMicDeviceId;
     this.onVoiceAudio = onVoiceAudio || (() => {});
     this.onLevel = onLevel || (() => {});
     this.onSpeaking = onSpeaking || (() => {});
     this.onInterim = onInterim || (() => {});
     this.onSpeechStatus = onSpeechStatus || (() => {});
+    this.onUploadState = onUploadState || (() => {});
+    this.onDeadMic = onDeadMic || (() => {});
     this.onHumNote = onHumNote || (() => {});
     this.onHumFinished = onHumFinished || (() => {});
     this.onVocalStatus = onVocalStatus || (() => {});
@@ -228,6 +355,7 @@ export class StudioEars {
     this.getBpm = getBpm || (() => 122);
 
     this.speechActive = false;
+    this.activeDeviceLabel = '';
     this.listener = null;
     this.commands = [];
     this.upload = null;
@@ -254,16 +382,76 @@ export class StudioEars {
     this.candidateMidi = null;
   }
 
+  async listAudioInputs() {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audioinput')
+        .map((d, i) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Microphone ${i + 1}`,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async _openMicStream({ filtered, deviceId }) {
+    const baseConstraints = {
+      channelCount: 1,
+      echoCancellation: true,
+      // With suppression off, auto-gain can amplify room noise through
+      // the pauses between commands. Keep the two settings together.
+      noiseSuppression: filtered,
+      autoGainControl: filtered,
+    };
+    if (deviceId) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          audio: { ...baseConstraints, deviceId: { ideal: deviceId } },
+        });
+      } catch (err) {
+        if (err?.name !== 'OverconstrainedError' && err?.name !== 'NotFoundError') throw err;
+      }
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+  }
+
   async toggleSpeech() {
     if (this.listener) this.stopSpeech(true);
     else await this.startSpeech();
     return this.speechActive;
   }
 
+  async restartSpeech() {
+    if (!this.listener) return;
+    this.stopSpeech(true);
+    await this.startSpeech();
+  }
+
+  flushSpeech() {
+    const session = this.listener;
+    if (!session || !session.segments.speaking) return false;
+    const frames = session.segments.finish(false);
+    this.onSpeaking(false);
+    if (frames) {
+      this.queueCommand(frames, session.ctx?.sampleRate || 48000);
+      this.onLevel(false, this.commands.length, {
+        rms: 0,
+        threshold: session.segments.lastThreshold,
+        speechMs: 0,
+        deviceLabel: this.activeDeviceLabel,
+      });
+      return true;
+    }
+    return false;
+  }
+
   async startSpeech() {
     if (this.listener) return;
     if (this.humActive) this.stopHum();
-    const session = { segments: new SpeechSegments() };
+    const session = { segments: new SpeechSegments(), zeroFrames: 0, deadNotified: false };
     this.listener = session;
     this.onSpeechStatus(false, 'Opening microphone…');
     try {
@@ -272,21 +460,22 @@ export class StudioEars {
       }
       const ctx = new AudioContext();
       session.ctx = ctx;
+      session.segments = new SpeechSegments(ctx.sampleRate);
       await ctx.resume();
       if (this.listener !== session) return;
       await ctx.audioWorklet.addModule(import.meta.url);
       if (this.listener !== session) return;
       const filtered = this.getMicFilter();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        // With suppression off, auto-gain can amplify room noise through
-        // the pauses between commands. Keep the two settings together.
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: filtered, autoGainControl: filtered },
-      });
+      const deviceId = this.getMicDeviceId();
+      const stream = await this._openMicStream({ filtered, deviceId });
       if (this.listener !== session) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
       session.stream = stream;
+      const primaryTrack = stream.getAudioTracks()[0];
+      this.activeDeviceLabel = primaryTrack?.label || '';
+
       const input = new AudioWorkletNode(ctx, 'helium-command-input', {
         numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
       });
@@ -301,18 +490,43 @@ export class StudioEars {
       input.port.onmessage = ({ data }) => {
         if (this.listener !== session) return;
         const frames = session.segments.push(data);
+        const rms = session.segments.lastRms;
+        if (rms < 0.00001) {
+          session.zeroFrames++;
+          if (session.zeroFrames === 85 && !session.deadNotified) {
+            session.deadNotified = true;
+            this.onDeadMic(true);
+          }
+        } else {
+          session.zeroFrames = 0;
+          if (session.deadNotified) {
+            session.deadNotified = false;
+            this.onDeadMic(false);
+          }
+        }
         if (frames) this.queueCommand(frames, ctx.sampleRate);
-        this.onSpeaking(session.segments.speaking);
-        this.onLevel(session.segments.speaking, this.commands.length);
+        this.onSpeaking(session.segments.speaking || session.segments.duckCandidate);
+        this.onLevel(session.segments.speaking, this.commands.length, {
+          rms,
+          threshold: session.segments.lastThreshold,
+          speechMs: session.segments.speechMs,
+          deviceLabel: this.activeDeviceLabel,
+        });
       };
       session.source = ctx.createMediaStreamSource(stream);
       session.source.connect(input);
       this.speechActive = true;
+      this.onDeadMic(false);
       this.onSpeechStatus(true, 'Listening');
     } catch (err) {
       if (this.listener !== session) return;
       this.stopSpeech(false);
-      this.onSpeechStatus(false, `Microphone: ${err.message}`);
+      const hint = err?.name === 'NotAllowedError'
+        ? 'Microphone access blocked. Allow mic permission in your browser and try again.'
+        : err?.name === 'NotFoundError'
+          ? 'No microphone found. Connect a mic and press Space.'
+          : `Microphone: ${err.message}`;
+      this.onSpeechStatus(false, hint);
     }
   }
 
@@ -321,6 +535,7 @@ export class StudioEars {
     this.listener = null;
     this.speechActive = false;
     this.onSpeaking(false);
+    this.onDeadMic(false);
     if (!sendAudio) {
       this.commands.length = 0;
       this.upload?.abort();
@@ -330,21 +545,25 @@ export class StudioEars {
     session.source?.disconnect();
     session.stream?.getTracks().forEach((track) => track.stop());
     session.ctx?.close().catch(() => {});
-    const frames = session.segments.finish();
-    if (sendAudio && frames) this.queueCommand(frames, session.ctx.sampleRate);
+    const frames = session.segments.finish(false);
+    if (sendAudio && frames) this.queueCommand(frames, session.ctx?.sampleRate || 48000);
     this.onSpeechStatus(false, 'Mic off');
   }
 
   queueCommand(frames, rate) {
     if (!frames?.length) return;
     const frameMs = frames[0].length * 1000 / rate;
-    const levels = frames.map((frame) => ({ rms: computeFrameStats(frame).rms, ms: frameMs }));
+    const hpfState = { x: 0, y: 0 };
+    const levels = frames.map((frame) => ({
+      rms: computeFrameStats(highPassFrame(frame, hpfState, rate)).rms,
+      ms: frameMs,
+    }));
     if (!hasSustainedInput(levels)) {
-      this.onInterim('Too little speech. Try the full command again.');
+      this.onInterim('Too short or quiet — try speaking the full command clearly.');
       return;
     }
     if (this.commands.length >= 6) {
-      this.onInterim('Voice queue full. Please repeat the last command when the queue clears.');
+      this.onInterim('Voice queue full. Wait a moment for the current commands to finish.');
       return;
     }
     this.commands.push({ frames, rate });
@@ -357,9 +576,10 @@ export class StudioEars {
       const command = this.commands[0];
       const controller = new AbortController();
       this.upload = controller;
+      const { frames, rate } = command;
+      const duration = Math.round(frames.length * frames[0].length * 1000 / rate);
+      this.onUploadState({ active: true, queued: this.commands.length, durationMs: duration });
       try {
-        const { frames, rate } = command;
-        const duration = Math.round(frames.length * frames[0].length * 1000 / rate);
         const blob = await encodeCommand(frames, rate);
         if (!controller.signal.aborted) {
           await this.onVoiceAudio(blob, duration, controller.signal);
@@ -369,7 +589,13 @@ export class StudioEars {
       } finally {
         if (this.commands[0] === command) this.commands.shift();
         this.upload = null;
-        this.onLevel(this.listener?.segments.speaking || false, this.commands.length);
+        this.onUploadState({ active: false, queued: this.commands.length, durationMs: 0 });
+        this.onLevel(this.listener?.segments.speaking || false, this.commands.length, {
+          rms: this.listener?.segments.lastRms || 0,
+          threshold: this.listener?.segments.lastThreshold || 0.004,
+          speechMs: this.listener?.segments.speechMs || 0,
+          deviceLabel: this.activeDeviceLabel,
+        });
       }
     }
   }

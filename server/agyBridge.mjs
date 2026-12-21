@@ -25,7 +25,7 @@ const ALLOWED_MODELS = new Set([
 
 // Musical keywords that must NEVER be dropped as casual chatter
 const MUSICAL_INTENT_RE =
-  /\b(chord|chords|bass|bassline|drum|drums|kick|snare|hat|hihat|arp|arpeggiator|organ|piano|rhodes|pad|strings|lead|synth|vocal|vocals|melody|disco|house|funk|synthwave|ambient|techno|lofi|lo-fi|bpm|tempo|faster|slower|key|minor|major|bar|bars|loop|play|pause|stop|mute|unmute|solo|clear|reset|undo|redo|revert|take|version|save|restore|export|midi|wav|stem|stems|swing|groove|humanize|fill|fills|sidechain|pump|pumping|reverb|delay|chorus|filter|cutoff|eq|warmer|brighter|louder|quieter|softer|wider|jazzy|jazzier|voicing|drop|section|intro|verse|chorus|breakdown|outro|arrangement|visual|palette|gold|preset|707|909|slap|juno|dm\d|am\d|fm\d|gm\d|cm\d|maj\d|sus\d)\b/i;
+  /\b(chord|chords|bass|bassline|baseline|drum|drums|beat|rhythm|kick|snare|clap|cymbal|tom|hat|hihat|hi-hat|arp|arpeggio|arpeggiator|organ|piano|rhodes|pad|strings|lead|synth|guitar|vocal|vocals|melody|riff|hook|disco|house|funk|synthwave|ambient|techno|lofi|lo-fi|hip-?hop|bpm|tempo|faster|slower|speed|key|scale|octave|minor|major|bar|bars|loop|play|pause|stop|resume|mute|unmute|solo|only|clear|reset|undo|redo|revert|take|version|save|restore|export|midi|wav|stem|stems|swing|groove|humanize|fill|fills|sidechain|pump|pumping|reverb|delay|chorus|filter|cutoff|eq|pan|warmer|brighter|darker|louder|quieter|softer|wider|jazzy|jazzier|voicing|drop|section|intro|verse|breakdown|outro|arrangement|visual|visuals|palette|color|colour|zoom|wireframe|freeze|warp|gold|preset|707|909|slap|juno|dm\d|am\d|fm\d|gm\d|cm\d|maj\d|sus\d)\b/i;
 
 const CHATTER_PHRASES = new Set([
   'nice',
@@ -391,6 +391,7 @@ export class AgyBridge {
             response: finalText,
             durationSeconds: res.duration_seconds || 0,
             usage: res.usage || null,
+            streamEntryId: active.streamEntryId || null,
           });
         }
       }

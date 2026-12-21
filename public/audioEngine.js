@@ -156,7 +156,7 @@ export class StudioAudioEngine {
     // Another phrase may start while the previous release is still ramping.
     if (speaking && this.preSpeechGain == null) this.preSpeechGain = gain.value;
     gain.cancelScheduledValues(now);
-    gain.setTargetAtTime(speaking ? this.preSpeechGain * 0.28 : this.preSpeechGain, now, speaking ? 0.025 : 0.14);
+    gain.setTargetAtTime(speaking ? this.preSpeechGain * 0.28 : this.preSpeechGain, now, speaking ? 0.015 : 0.18);
   }
 
   _setupMasterGraph(ctx) {

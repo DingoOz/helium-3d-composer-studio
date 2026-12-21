@@ -10,6 +10,13 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+export const STUDIO_STT_PROMPT =
+  'Music studio commands: add a bassline, bass line, chords, drum beat, drums, disco, house, funk, techno, hip hop, synthwave, ambient, lofi, organ, piano, rhodes, strings, pad, arp, arpeggiator, lead synth, tempo, BPM, faster, slower, play, pause, stop, mute, unmute, solo, undo, redo, clear, save take, only bass, only drums, Dm7, Fmaj7, G.';
+
+// Known Whisper / caption-training hallucinations produced on pure silence or breath noise.
+const HALLUCINATION_ONLY_RE =
+  /^(?:(?:thanks?|thank\s+you)\s+for\s+(?:watching|listening)|please\s+subscribe|like\s+and\s+subscribe|subscribe\s+to\s+(?:my|our|the)\s+channel|subtitles?\s+by\b.*|captioned\s+by\b.*|transcribed\s+by\b.*|www\.amara\.org|amara\.org|mbc\s+news)[.!?,\s]*$/i;
+
 function isExecutable(filePath) {
   try {
     const stat = fs.statSync(filePath);
@@ -118,11 +125,13 @@ export async function detectLocalStt(configuredModel = '') {
     if (isExecutable(voxBin)) {
       const modelsDir = path.join(home, '.local', 'share', 'voxtype', 'models');
       if (fs.existsSync(modelsDir)) {
+        const whisperModel = findWhisperModelInDir(modelsDir);
         return {
           found: true,
           backend: 'voxtype',
           path: voxBin,
           modelPath: modelsDir,
+          whisperModel: whisperModel || '',
         };
       }
     }
@@ -136,8 +145,48 @@ export async function detectLocalStt(configuredModel = '') {
   };
 }
 
+function findWhisperModelInDir(dir) {
+  const preferred = [
+    'ggml-base.en.bin',
+    'ggml-small.en.bin',
+    'ggml-tiny.en.bin',
+    'ggml-base.bin',
+    'ggml-small.bin',
+    'ggml-tiny.bin',
+  ];
+  for (const name of preferred) {
+    const candidate = path.join(dir, name);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  try {
+    const anyGgml = fs.readdirSync(dir).find((f) => f.startsWith('ggml-') && f.endsWith('.bin'));
+    return anyGgml ? path.join(dir, anyGgml) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function buildVoxtypeArgs(wavPath, info = {}, { engineOverride = process.env.HELIUM_VOXTYPE_ENGINE, threads } = {}) {
+  const cpuCount = Math.max(2, Math.min(8, Number(threads) || os.cpus()?.length || 4));
+  const engine = String(engineOverride || '').trim().toLowerCase();
+  if (engine === 'whisper' || (!engine && info?.whisperModel)) {
+    return [
+      '--threads', String(cpuCount),
+      '--language', 'en',
+      '--initial-prompt', STUDIO_STT_PROMPT,
+      'transcribe',
+      '--engine', 'whisper',
+      wavPath,
+    ];
+  }
+  if (engine) {
+    return ['--threads', String(cpuCount), '--language', 'en', 'transcribe', '--engine', engine, wavPath];
+  }
+  return ['--language', 'en', 'transcribe', wavPath];
+}
+
 export function cleanTranscriptOutput(rawText) {
-  return String(rawText || '')
+  const cleaned = String(rawText || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && !/^\d{4}-\d{2}-\d{2}T/.test(line) && !/^(Loading|Audio format:|Processing |whisper_)/i.test(line))
@@ -146,6 +195,8 @@ export function cleanTranscriptOutput(rawText) {
     .replace(/\((?:music|background music|silence|gasping|laughing|applause|inaudible|no speech detected)\)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (!cleaned || HALLUCINATION_ONLY_RE.test(cleaned)) return '';
+  return cleaned;
 }
 
 export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs = 12000, cpuOnly = false } = {}) {
@@ -164,7 +215,7 @@ export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs 
           '-m', info.modelPath, '-f', wavPath, '--no-timestamps', '-l', 'en',
           '--beam-size', '3',
           ...(cpuOnly ? ['--no-gpu', '--threads', '6'] : []),
-          '--prompt', 'Music studio terms: drum beat, bass line, piano chords, hi-hat, kick, snare, synth, guitar, arpeggio, tempo, BPM, hip hop, disco, verse, chorus, play, stop, add, mute, solo.',
+          '--prompt', STUDIO_STT_PROMPT,
         ],
         { timeout: timeoutMs },
       );
@@ -191,7 +242,8 @@ export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs 
       );
       stdout = res.stdout;
     } else if (info.backend === 'voxtype') {
-      const res = await execFileAsync(info.path, ['transcribe', wavPath], { timeout: timeoutMs });
+      const args = buildVoxtypeArgs(wavPath, info);
+      const res = await execFileAsync(info.path, args, { timeout: timeoutMs });
       stdout = res.stdout;
     } else {
       return { ok: false, reason: 'unsupported_backend', text: '', backend: info.backend, durationMs: 0 };

@@ -276,7 +276,7 @@ const server = http.createServer(async (req, res) => {
         if (!cachedSttInfo) cachedSttInfo = await detectLocalStt(localCfg.whisperModel);
         if (cachedSttInfo.found) {
           const localRes = await transcribeLocalAudio(wavPath, cachedSttInfo, {
-            timeoutMs: 25000,
+            timeoutMs: 12000,
             cpuOnly: localCfg.whisperCpuOnly,
           });
           if (localRes.ok) {
@@ -299,7 +299,12 @@ const server = http.createServer(async (req, res) => {
               source: `local_stt:${localRes.backend}`,
               micEntry,
             });
-            session.finishMicPrompt(micEntry, promptRes);
+            const finished = session.finishMicPrompt(micEntry, promptRes);
+            const permissionHint = Boolean(
+              !agyBridge.allowDawTools &&
+              !promptRes.filtered &&
+              finished.status === 'No action',
+            );
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(
               JSON.stringify({
@@ -307,6 +312,8 @@ const server = http.createServer(async (req, res) => {
                 transcript: localRes.text,
                 sttBackend: localRes.backend,
                 sttMs: localRes.durationMs,
+                status: finished.status,
+                permissionHint,
                 ...promptRes,
               }),
             );
@@ -323,9 +330,14 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const result = await agyBridge.sendVoiceAudio(wavPath, { durationMs, micEntry });
-      session.finishMicPrompt(micEntry, result);
+      const finished = session.finishMicPrompt(micEntry, result);
+      const permissionHint = Boolean(
+        !agyBridge.allowDawTools &&
+        !result.filtered &&
+        finished.status === 'No action',
+      );
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, ...result }));
+      res.end(JSON.stringify({ ok: true, status: finished.status, permissionHint, ...result }));
     } catch (err) {
       session.finishMicPrompt(micEntry, { error: true });
       res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -417,7 +429,16 @@ wss.on('connection', (ws) => {
           source: msg.source || 'voice_engine',
           humNotes: msg.humNotes || null,
         });
-        ws.send(JSON.stringify({ type: 'agy_reply', data: res }));
+        const entry = res?.streamEntryId
+          ? session.streamLog.find((e) => e.id === res.streamEntryId)
+          : null;
+        const permissionHint = Boolean(
+          !agyBridge.allowDawTools &&
+          !res.filtered &&
+          entry &&
+          !entry.intent,
+        );
+        ws.send(JSON.stringify({ type: 'agy_reply', data: { ...res, transcript, permissionHint } }));
       } catch (err) {
         ws.send(JSON.stringify({ type: 'error', error: err.message }));
       }

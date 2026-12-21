@@ -57,16 +57,21 @@ const visLayerClusters = document.getElementById('vis-layer-clusters');
 const btnJson = document.getElementById('btn-json');
 const btnProject = document.getElementById('btn-project');
 const btnSetup = document.getElementById('btn-setup');
+const btnHelp = document.getElementById('btn-help');
 const btnClear = document.getElementById('btn-clear');
 const btnMic = document.getElementById('btn-mic');
+const btnMicSettings = document.getElementById('btn-mic-settings');
+const micPopover = document.getElementById('mic-popover');
+const micPopoverClose = document.getElementById('mic-popover-close');
+const micDeviceSelect = document.getElementById('mic-device');
 const micFilter = document.getElementById('mic-filter');
 try {
   const saved = localStorage.getItem('helium.commandMic');
   if (saved === 'natural' || saved === 'filtered') micFilter.value = saved;
+  const savedDevice = localStorage.getItem('helium.commandMicDevice');
+  if (savedDevice) micDeviceSelect.dataset.savedDevice = savedDevice;
 } catch { /* Storage is optional in private browsing. */ }
-micFilter.addEventListener('change', () => {
-  try { localStorage.setItem('helium.commandMic', micFilter.value); } catch { /* Session only. */ }
-});
+
 const btnHum = document.getElementById('btn-hum');
 const btnVocal = document.getElementById('btn-vocal');
 const modelSelect = document.getElementById('model-select');
@@ -76,24 +81,352 @@ const promptInput = document.getElementById('prompt-input');
 const interimCaption = document.getElementById('interim-caption');
 const voiceBar = document.getElementById('voice-bar');
 const voiceActivity = document.getElementById('voice-activity');
+const voiceMeter = document.getElementById('voice-meter');
+const voiceMeterFill = document.getElementById('voice-meter-fill');
+const voiceMeterThreshold = document.getElementById('voice-meter-threshold');
+const btnSendNow = document.getElementById('btn-send-now');
 const voiceHeard = document.getElementById('voice-heard');
+const voiceOutcome = document.getElementById('voice-outcome');
+const voiceLiveTools = document.getElementById('voice-live-tools');
+const btnVoiceCorrect = document.getElementById('btn-voice-correct');
+const btnVoiceUndo = document.getElementById('btn-voice-undo');
+const btnVoiceMicPick = document.getElementById('btn-voice-mic-pick');
 
-function displayVoiceStatus(speaking, pending) {
+const TOOL_LABELS = {
+  session_get_state: 'Checking session',
+  compose_generate_harmony: 'Chords',
+  compose_set_style: 'Groove & style',
+  compose_set_progression: 'Chord progression',
+  compose_generate_bassline: 'Bass line',
+  compose_generate_arp: 'Arpeggiator',
+  compose_generate_drums: 'Drums',
+  compose_set_patch: 'Sound / mix',
+  transcribe_vocal_melody: 'Melody',
+  session_control: 'Session control',
+  session_undo: 'Undo',
+  session_redo: 'Redo',
+  session_save_take: 'Save take',
+  session_restore_take: 'Restore take',
+  compose_create_section: 'New section',
+  compose_set_arrangement: 'Arrangement',
+  compose_switch_section: 'Switch section',
+  session_export: 'Export',
+  session_load_preset: 'Preset',
+};
+
+function formatToolStepLabel(toolName) {
+  const clean = String(toolName || '').replace(/^helium-daw[._/-]/, '');
+  return TOOL_LABELS[clean] || clean.replace(/^(compose|session)_/, '').replace(/_/g, ' ');
+}
+
+function formatActionSummary(i) {
+  if (!i || !i.action) return '';
+  switch (i.action) {
+    case 'compose.generate_harmony':
+      return i.inst ? `Chords (${i.inst.replace(/_/g, ' ')})` : 'Chords';
+    case 'compose.set_style':
+      return i.style ? `Style: ${i.style}${i.bpm ? ` · ${i.bpm} BPM` : ''}` : 'Style updated';
+    case 'compose.set_progression':
+      return Array.isArray(i.chords) && i.chords.length ? `Chords: ${i.chords.join(' → ')}` : 'Progression updated';
+    case 'compose.generate_bassline':
+      return i.inst ? `Bass (${i.inst.replace(/_/g, ' ')})` : 'Bass line';
+    case 'compose.generate_arp':
+      return 'Sparkling arp';
+    case 'compose.generate_drums':
+      return i.drumKit ? `Drums (${i.drumKit.replace(/_/g, ' ')})` : 'Drums';
+    case 'compose.set_patch':
+      if (typeof i.muted === 'boolean') return `${i.muted ? 'Muted' : 'Unmuted'} ${i.track || 'track'}`;
+      if (typeof i.solo === 'boolean') return `${i.solo ? 'Soloed' : 'Unsoloed'} ${i.track || 'track'}`;
+      if (i.drumKit) return `Drums → ${i.drumKit.replace(/_/g, ' ')}`;
+      if (i.voicing) return `${i.track || 'Harmony'} voicing: ${i.voicing}`;
+      if (i.fx && Object.keys(i.fx).length > 0) return `Updated ${i.track || 'track'} FX`;
+      return i.inst ? `${i.track || 'Track'} → ${i.inst.replace(/_/g, ' ')}` : `Updated ${i.track || 'track'}`;
+    case 'transcribe.vocal_melody':
+      return `Transcribed melody (${i.track || 'topLine'})`;
+    case 'session.control':
+      if (i.clearAll) return 'Cleared session';
+      if (i.clearTrack) return `Removed ${i.clearTrack}`;
+      if (i.bpm) return `Tempo ${i.bpm} BPM`;
+      if (i.key) return `Key: ${i.key}`;
+      if (typeof i.playing === 'boolean') return i.playing ? 'Playing' : 'Paused';
+      if (i.visuals) return 'Visuals updated';
+      if (typeof i.swing === 'number') return `Swing ${Math.round(i.swing * 100)}%`;
+      return 'Session updated';
+    case 'session.undo':
+      return i.undone ? `Undid ${i.undone}` : 'Undid last edit';
+    case 'session.redo':
+      return i.redone ? `Redid ${i.redone}` : 'Redid edit';
+    case 'session.save_take':
+      return i.name ? `Saved “${i.name}”` : 'Saved take';
+    case 'session.restore_take':
+      return i.name ? `Restored “${i.name}”` : 'Restored take';
+    case 'compose.create_section':
+      return i.name ? `Created ${i.name}` : 'Created section';
+    case 'compose.switch_section':
+      return i.name ? `Switched to ${i.name}` : 'Switched section';
+    case 'compose.set_arrangement':
+      return 'Updated arrangement';
+    case 'session.load_preset':
+      return i.preset ? `Loaded ${i.preset}` : 'Loaded preset';
+    case 'session.export':
+      return `Exporting ${i.format || 'project'}`;
+    case 'chatter.ignored':
+      return 'Chatter ignored';
+    default:
+      return i.action;
+  }
+}
+
+function formatIntentList(intent) {
+  return [intent].flat().map(formatActionSummary).filter(Boolean).join(', ');
+}
+
+const voiceUi = {
+  speaking: false,
+  pending: 0,
+  uploading: false,
+  transcribing: false,
+  composing: false,
+  deadMic: false,
+  rms: 0,
+  threshold: 0.004,
+  heard: '',
+  outcome: '',
+  outcomeKind: '', // '' | 'applied' | 'warn' | 'error'
+  lastTranscript: '',
+  canUndo: false,
+  showMicPick: false,
+  hideTimer: null,
+};
+
+function scheduleVoiceIdleHide(delayMs = 10000) {
+  clearTimeout(voiceUi.hideTimer);
+  voiceUi.hideTimer = setTimeout(() => {
+    if (!ears.speechActive && !voiceUi.uploading && !voiceUi.transcribing && !voiceUi.composing && !state?.agyStatus?.thinking) {
+      voiceUi.heard = '';
+      voiceUi.outcome = '';
+      voiceUi.outcomeKind = '';
+      voiceUi.canUndo = false;
+      voiceUi.showMicPick = false;
+      renderVoiceBar();
+    }
+  }, delayMs);
+}
+
+function renderVoiceBar() {
   const active = ears.speechActive;
-  const stateLabel = active ? (speaking ? 'Hearing you' : 'Listening') : 'Mic off';
-  const next = stateLabel + (pending ? ` · ${pending} pending` : '');
-  if (voiceActivity.textContent !== next) voiceActivity.textContent = next;
-  voiceBar.classList.toggle('hearing', Boolean(speaking && active));
-  const hidden = !active && !pending && !voiceHeard.textContent;
-  if (voiceBar.hidden !== hidden) voiceBar.hidden = hidden;
+  const thinking = Boolean(voiceUi.composing || state?.agyStatus?.thinking);
+  const busyTranscribing = Boolean(voiceUi.uploading || voiceUi.transcribing);
+  const hasMessage = Boolean(voiceUi.heard || voiceUi.outcome || liveToolSteps.length);
+  const shouldShow = active || voiceUi.pending > 0 || busyTranscribing || thinking || hasMessage;
+
+  if (voiceBar.hidden !== !shouldShow) voiceBar.hidden = !shouldShow;
+  if (!shouldShow) return;
+
+  voiceBar.classList.remove('hearing', 'transcribing', 'composing', 'applied', 'warn', 'error');
+
+  let stateLabel = 'Mic off';
+  let tone = '';
+  if (active && voiceUi.deadMic) {
+    stateLabel = 'No mic signal';
+    tone = 'warn';
+  } else if (active && voiceUi.speaking) {
+    stateLabel = 'Hearing you…';
+    tone = 'hearing';
+  } else if (busyTranscribing) {
+    stateLabel = voiceUi.pending > 1 ? `Transcribing · ${voiceUi.pending} queued` : 'Transcribing…';
+    tone = 'transcribing';
+  } else if (thinking) {
+    stateLabel = 'Composing…';
+    tone = 'composing';
+  } else if (active) {
+    stateLabel = voiceUi.pending > 0 ? `Listening · ${voiceUi.pending} queued` : 'Listening';
+    tone = voiceUi.outcomeKind;
+  } else if (voiceUi.outcomeKind === 'applied') {
+    stateLabel = 'Applied';
+    tone = 'applied';
+  } else if (voiceUi.outcomeKind === 'warn') {
+    stateLabel = 'Voice';
+    tone = 'warn';
+  } else if (voiceUi.outcomeKind === 'error') {
+    stateLabel = 'Error';
+    tone = 'error';
+  } else {
+    stateLabel = 'Studio';
+  }
+
+  if (tone) voiceBar.classList.add(tone);
+  if (voiceActivity.textContent !== stateLabel) voiceActivity.textContent = stateLabel;
+
+  // Live VU meter when mic is open
+  voiceMeter.hidden = !active;
+  if (active) {
+    const pct = Math.min(100, Math.round(Math.pow(Math.max(0, voiceUi.rms) / 0.14, 0.55) * 100));
+    const thrPct = Math.min(90, Math.max(10, Math.round(Math.pow(Math.max(0.002, voiceUi.threshold) / 0.14, 0.55) * 100)));
+    voiceMeterFill.style.width = `${pct}%`;
+    voiceMeterThreshold.style.left = `${thrPct}%`;
+  }
+
+  // Inline "Send now" while actively speaking so the user doesn't have to wait 1s
+  btnSendNow.hidden = !(active && voiceUi.speaking);
+
+  // Transcript / guidance text
+  let heardText = voiceUi.heard;
+  if (!heardText && active) {
+    heardText = voiceUi.deadMic
+      ? 'Check your microphone input or system mute.'
+      : voiceUi.speaking
+        ? 'Speak naturally, then pause — or press Enter to send now'
+        : 'Speak a command, e.g. “Add a bass line” or “Switch to 909 drums”';
+  }
+  if (voiceHeard.textContent !== heardText) {
+    voiceHeard.textContent = heardText;
+    voiceHeard.title = heardText;
+  }
+
+  // Outcome badge
+  const showOutcome = Boolean(voiceUi.outcome) && !busyTranscribing && !(active && voiceUi.speaking);
+  voiceOutcome.hidden = !showOutcome;
+  if (showOutcome && voiceOutcome.textContent !== voiceUi.outcome) {
+    voiceOutcome.textContent = voiceUi.outcome;
+  }
+
+  // Live tool progress pills inside the voice bar (visible even when JSON log is hidden!)
+  const showTools = thinking && liveToolSteps.length > 0;
+  voiceLiveTools.hidden = !showTools;
+  if (showTools) {
+    voiceLiveTools.innerHTML = liveToolSteps
+      .map((t) => `<span class="step-pill">⚡ ${escapeHtml(formatToolStepLabel(t))}…</span>`)
+      .join('');
+  }
+
+  // Quick recovery / control buttons
+  btnVoiceCorrect.hidden = !voiceUi.lastTranscript || (active && voiceUi.speaking);
+  btnVoiceUndo.hidden = !(voiceUi.canUndo && state?.history?.canUndo) || busyTranscribing || thinking;
+  btnVoiceMicPick.hidden = !(voiceUi.showMicPick || voiceUi.deadMic);
+}
+
+function displayVoiceStatus(speaking, pending, meter = null) {
+  voiceUi.speaking = Boolean(speaking);
+  voiceUi.pending = Number(pending) || 0;
+  if (meter) {
+    voiceUi.rms = meter.rms || 0;
+    voiceUi.threshold = meter.threshold || 0.004;
+  } else if (!ears.speechActive) {
+    voiceUi.rms = 0;
+  }
+  if (speaking && ears.speechActive) {
+    clearTimeout(voiceUi.hideTimer);
+    voiceUi.outcome = '';
+    voiceUi.outcomeKind = '';
+    voiceUi.canUndo = false;
+    voiceUi.showMicPick = false;
+  }
+  renderVoiceBar();
 }
 
 function displayTranscript(text) {
   if (!text) return;
   const noise = /^(?:\([^()]+\)\s*)+$/.test(text);
-  voiceHeard.textContent = noise ? 'No words detected. Try speaking closer.' : `Heard “${text}”`;
-  voiceHeard.title = voiceHeard.textContent;
-  voiceBar.hidden = false;
+  clearTimeout(voiceUi.hideTimer);
+  if (noise) {
+    voiceUi.heard = 'No words detected — try speaking closer or switching mic.';
+    voiceUi.outcome = '';
+    voiceUi.outcomeKind = 'warn';
+    voiceUi.showMicPick = true;
+  } else {
+    voiceUi.heard = `“${text}”`;
+    voiceUi.lastTranscript = text;
+    voiceUi.showMicPick = false;
+  }
+  renderVoiceBar();
+}
+
+function syncVoiceBarFromStreamEntry(entry) {
+  if (!entry || entry.event !== 'voice.prompt') return;
+  clearTimeout(voiceUi.hideTimer);
+  if (!entry.status) {
+    if (entry.transcript) {
+      voiceUi.heard = `“${entry.transcript}”`;
+      voiceUi.lastTranscript = entry.transcript;
+    }
+    if (entry.intent) {
+      const isChatter = entry.intent?.action === 'chatter.ignored';
+      if (isChatter) {
+        voiceUi.composing = false;
+        voiceUi.outcome = '💬 Chatter ignored';
+        voiceUi.outcomeKind = '';
+        voiceUi.canUndo = false;
+        scheduleVoiceIdleHide(8000);
+      } else {
+        const summary = formatIntentList(entry.intent);
+        voiceUi.outcome = summary ? `✓ ${summary}` : '✓ Applied';
+        voiceUi.outcomeKind = 'applied';
+        voiceUi.canUndo = true;
+      }
+    }
+    renderVoiceBar();
+    return;
+  }
+  if (entry.status === 'Transcribing') {
+    voiceUi.transcribing = true;
+    voiceUi.composing = false;
+    voiceUi.heard = '';
+    voiceUi.outcome = '';
+    voiceUi.outcomeKind = '';
+    voiceUi.canUndo = false;
+  } else if (entry.status === 'Working') {
+    voiceUi.transcribing = false;
+    voiceUi.composing = true;
+    if (entry.transcript) {
+      voiceUi.heard = `“${entry.transcript}”`;
+      voiceUi.lastTranscript = entry.transcript;
+    }
+    voiceUi.outcome = '';
+    voiceUi.outcomeKind = '';
+  } else if (entry.status === 'Applied') {
+    voiceUi.transcribing = false;
+    voiceUi.composing = false;
+    if (entry.transcript) {
+      voiceUi.heard = `“${entry.transcript}”`;
+      voiceUi.lastTranscript = entry.transcript;
+    }
+    const summary = formatIntentList(entry.intent);
+    voiceUi.outcome = summary ? `✓ ${summary}` : '✓ Applied';
+    voiceUi.outcomeKind = 'applied';
+    voiceUi.canUndo = true;
+    voiceUi.showMicPick = false;
+    scheduleVoiceIdleHide(10000);
+  } else if (entry.status === 'No words detected') {
+    voiceUi.transcribing = false;
+    voiceUi.composing = false;
+    voiceUi.heard = 'No words detected — speak closer or check mic settings.';
+    voiceUi.outcome = 'No speech';
+    voiceUi.outcomeKind = 'warn';
+    voiceUi.canUndo = false;
+    voiceUi.showMicPick = true;
+    scheduleVoiceIdleHide(9000);
+  } else if (entry.status === 'No action') {
+    voiceUi.transcribing = false;
+    voiceUi.composing = false;
+    if (entry.transcript) {
+      voiceUi.heard = `“${entry.transcript}”`;
+      voiceUi.lastTranscript = entry.transcript;
+    }
+    const isChatter = entry.intent?.action === 'chatter.ignored';
+    voiceUi.outcome = isChatter ? '💬 Chatter ignored' : 'No track change';
+    voiceUi.outcomeKind = isChatter ? '' : 'warn';
+    voiceUi.canUndo = false;
+    scheduleVoiceIdleHide(8000);
+  } else if (entry.status === 'Failed') {
+    voiceUi.transcribing = false;
+    voiceUi.composing = false;
+    voiceUi.outcome = 'Command failed';
+    voiceUi.outcomeKind = 'error';
+    voiceUi.canUndo = false;
+    scheduleVoiceIdleHide(9000);
+  }
+  renderVoiceBar();
 }
 
 const statusPill = document.getElementById('status-pill');
@@ -101,7 +434,7 @@ const statusDot = document.getElementById('status-dot');
 const statusText = document.getElementById('status-text');
 const quantizeBadge = document.getElementById('quantize-badge');
 
-// Setup modal elements
+// Setup & Help modal elements
 const setupModal = document.getElementById('setup-modal');
 const setupCloseBtn = document.getElementById('setup-close-btn');
 const setupSkipBtn = document.getElementById('setup-skip-btn');
@@ -120,6 +453,27 @@ const chkFfmpegDot = document.getElementById('chk-ffmpeg-dot');
 const chkFfmpegDetail = document.getElementById('chk-ffmpeg-detail');
 const chkSttDot = document.getElementById('chk-stt-dot');
 const chkSttDetail = document.getElementById('chk-stt-detail');
+const chkToolsDot = document.getElementById('chk-tools-dot');
+const chkToolsDetail = document.getElementById('chk-tools-detail');
+
+const helpModal = document.getElementById('help-modal');
+const helpCloseBtn = document.getElementById('help-close-btn');
+const helpDoneBtn = document.getElementById('help-done-btn');
+const helpMicBtn = document.getElementById('help-mic-btn');
+
+const trackCardMap = new Map();
+const trackPulseTimers = new Map();
+
+function pulseTrackCard(trackName) {
+  const card = trackCardMap.get(trackName);
+  if (!card) return;
+  card.classList.add('active-pulse');
+  clearTimeout(trackPulseTimers.get(trackName));
+  trackPulseTimers.set(
+    trackName,
+    setTimeout(() => card.classList.remove('active-pulse'), 130),
+  );
+}
 
 let setupDismissed = false;
 let liveToolSteps = [];
@@ -160,10 +514,12 @@ const drawer = new StudioDrawer(studioDrawerEl, {
 const audio = new StudioAudioEngine({
   onNoteTriggered: (track, note) => {
     visualizer?.spawnNoteBlock(track, note);
+    if (track?.name) pulseTrackCard(track.name);
   },
   onQuantizeState: ({ pending, mode, beatsUntilCommit }) => {
     if (pending) {
-      quantizeBadge.textContent = `⏱ ${mode} (${Math.ceil(beatsUntilCommit)}b)`;
+      const b = Math.max(1, Math.ceil(beatsUntilCommit));
+      quantizeBadge.textContent = `⏱ Drops in ${b} ${b === 1 ? 'beat' : 'beats'} (${mode})`;
       quantizeBadge.classList.remove('hidden');
     } else {
       quantizeBadge.classList.add('hidden');
@@ -217,14 +573,41 @@ function showCommandReply(data) {
   // Local transcription can return only sound labels instead of spoken words.
   const noSpeech = /^(?:\([^()]+\)\s*)+$/.test(transcript)
     || /^Transcript:\s*"\(no speech detected\)"/i.test(response);
+  voiceUi.transcribing = false;
+  voiceUi.composing = false;
   clearTimeout(replyTimer);
-  const caption = noSpeech
-    ? 'No words detected. Move closer to the mic or type your request.'
-    : response ? `Helium: ${response}` : 'Helium returned no reply. Check the tracks before retrying.';
-  interimCaption.textContent = caption;
-  replyTimer = setTimeout(() => {
-    if (interimCaption.textContent === caption) interimCaption.textContent = '';
-  }, 8000);
+
+  let caption = '';
+  if (data?.permissionHint) {
+    caption = 'Helium heard your request, but live DAW tool access isn’t enabled yet — open ⚙ Setup for details.';
+    voiceUi.outcome = 'Tool access off (see Setup)';
+    voiceUi.outcomeKind = 'warn';
+  } else if (noSpeech) {
+    caption = '';
+    voiceUi.heard = 'No words detected — speak closer or switch mic.';
+    voiceUi.outcome = 'No speech';
+    voiceUi.outcomeKind = 'warn';
+    voiceUi.showMicPick = true;
+  } else if (data?.filtered) {
+    caption = '';
+    if (transcript) voiceUi.heard = `“${transcript}”`;
+    voiceUi.outcome = '💬 Chatter ignored';
+    voiceUi.outcomeKind = '';
+  } else if (response) {
+    const cleanReply = response.replace(/^Transcript:\s*"[^"]*"\s*\|?\s*/i, '').trim();
+    caption = cleanReply ? `Helium: ${cleanReply}` : '';
+  } else {
+    caption = 'Helium returned no reply. Check the tracks before retrying.';
+  }
+
+  renderVoiceBar();
+  scheduleVoiceIdleHide(10000);
+  if (caption) {
+    interimCaption.textContent = caption;
+    replyTimer = setTimeout(() => {
+      if (interimCaption.textContent === caption) interimCaption.textContent = '';
+    }, 8000);
+  }
 }
 
 // WebSocket connection to local Node server (which bridges unmodified `agy` + MCP)
@@ -259,14 +642,19 @@ function connectWs() {
       updateStatusPill();
     } else if (msg.type === 'stream') {
       appendStreamCard(msg.data);
-      if (ears.upload && msg.data?.inst?.startsWith('local_stt:')) {
-        displayTranscript(msg.data.transcript);
-      }
+      syncVoiceBarFromStreamEntry(msg.data);
     } else if (msg.type === 'stream_update') {
       updateStreamCard(msg.data);
+      syncVoiceBarFromStreamEntry(msg.data);
     } else if (msg.type === 'agy_status') {
       if (state) state.agyStatus = msg.data;
-      if (!msg.data?.thinking) liveToolSteps = [];
+      if (!msg.data?.thinking) {
+        liveToolSteps = [];
+        voiceUi.composing = false;
+      } else {
+        voiceUi.composing = true;
+      }
+      renderVoiceBar();
       updateStatusPill();
     } else if (msg.type === 'agy_step') {
       handleAgyStep(msg.data);
@@ -275,6 +663,11 @@ function connectWs() {
     } else if (msg.type === 'export_request') {
       handleExportAction(msg.data?.format || 'all', msg.data?.loops || 1);
     } else if (msg.type === 'error') {
+      voiceUi.transcribing = false;
+      voiceUi.composing = false;
+      voiceUi.outcome = msg.error || 'Error';
+      voiceUi.outcomeKind = 'error';
+      renderVoiceBar();
       interimCaption.textContent = `Error: ${msg.error}`;
       setTimeout(() => {
         if (interimCaption.textContent.startsWith('Error:')) interimCaption.textContent = '';
@@ -386,14 +779,8 @@ function showVoiceEntry(entry) {
   if (!entry?.status || entry.event !== 'voice.prompt') return;
   if (Number(latestVoice.dataset.id) > entry.id) return;
   latestVoice.dataset.id = String(entry.id);
-  const actions = [entry.intent].flat().map(i => {
-    if (i?.action === 'session.control' && i.bpm) return `Tempo ${i.bpm} BPM`;
-    if (i?.action === 'session.control' && typeof i.playing === 'boolean') return i.playing ? 'Playing' : 'Paused';
-    if (i?.action === 'compose.generate_drums') return i.drumKit ? `Drums (${i.drumKit})` : 'Drums';
-    if (i?.action === 'compose.generate_bassline') return 'Bass line';
-    return i?.action;
-  }).filter(Boolean);
-  const outcome = entry.status === 'Applied' ? actions.join(', ') : entry.status;
+  const actions = formatIntentList(entry.intent);
+  const outcome = entry.status === 'Applied' ? (actions || 'Applied') : entry.status;
   const words = entry.transcript ? `“${entry.transcript}”` : '';
   const summary = ['Mic', words, outcome].filter(Boolean).join(' · ');
   latestVoice.textContent = latestVoice.title = summary;
@@ -512,6 +899,7 @@ function renderTracks() {
   if (!state) return;
   const tracks = Object.values(state.tracks || {});
   tracksRail.innerHTML = '';
+  trackCardMap.clear();
 
   if (tracks.length === 0) {
     const empty = document.createElement('div');
@@ -529,18 +917,36 @@ function renderTracks() {
     const meta = tr.role === 'vocals'
       ? (audio.vocalBuffer ? 'This tab' : 'No local audio')
       : `${tr.notes?.length || 0} notes · ch ${tr.midiChannel}`;
-    card.className = `track-card${tr.muted ? ' muted' : ''}`;
+    card.className = `track-card${tr.muted ? ' muted' : ''}${tr.solo ? ' solo' : ''}`;
     card.innerHTML = `
       <div class="track-row">
-        <span class="track-name">${escapeHtml(tr.name)}</span>
-        <button class="mute-btn">${tr.muted ? 'UNMUTE' : 'MUTE'}</button>
+        <button type="button" class="track-title-btn" title="Open ${escapeHtml(tr.name)} in Studio Mixer &amp; Piano Roll">
+          <span class="track-led" aria-hidden="true"></span>
+          <span class="track-name">${escapeHtml(tr.name)}</span>
+        </button>
+        <div class="track-btns">
+          <button type="button" class="mute-btn btn-track-solo${tr.solo ? ' solo-on' : ''}" title="${tr.solo ? 'Unsolo' : 'Solo'} ${escapeHtml(tr.name)}">S</button>
+          <button type="button" class="mute-btn btn-track-mute${tr.muted ? ' mute-on' : ''}" title="${tr.muted ? 'Unmute' : 'Mute'} ${escapeHtml(tr.name)}">${tr.muted ? 'UNMUTE' : 'MUTE'}</button>
+        </div>
       </div>
       <div class="track-row">
-        <span class="track-inst">${tr.role === 'vocals' ? 'Vocal loop' : escapeHtml(tr.inst)}</span>
+        <span class="track-inst">${tr.role === 'vocals' ? 'Vocal loop' : escapeHtml(tr.inst.replace(/_/g, ' '))}</span>
         <span class="track-meta">${escapeHtml(meta)}</span>
       </div>
     `;
-    card.querySelector('.mute-btn').addEventListener('click', () => {
+    card.querySelector('.track-title-btn').addEventListener('click', () => {
+      drawer.selectedTrack = tr.name;
+      drawer.toggle(true);
+    });
+    card.querySelector('.btn-track-solo').addEventListener('click', () => {
+      ensureAudioUnlocked();
+      sendWs({
+        type: 'direct_tool',
+        tool: 'compose_set_patch',
+        args: { track: tr.name, solo: !tr.solo },
+      });
+    });
+    card.querySelector('.btn-track-mute').addEventListener('click', () => {
       ensureAudioUnlocked();
       sendWs({
         type: 'direct_tool',
@@ -548,6 +954,7 @@ function renderTracks() {
         args: { track: tr.name, muted: !tr.muted },
       });
     });
+    trackCardMap.set(tr.name, card);
     tracksRail.appendChild(card);
   }
 }
@@ -566,7 +973,7 @@ function handleAgyStep(step) {
           card.appendChild(pills);
         }
         pills.innerHTML = liveToolSteps
-          .map((t) => `<span class="step-pill">⚡ Calling ${escapeHtml(t)}…</span>`)
+          .map((t) => `<span class="step-pill">⚡ ${escapeHtml(formatToolStepLabel(t))}…</span>`)
           .join('');
       }
     }
@@ -574,6 +981,7 @@ function handleAgyStep(step) {
     liveToolSteps = [];
     jsonLog.querySelectorAll('.live-step-pills').forEach((el) => el.remove());
   }
+  renderVoiceBar();
   updateStatusPill();
 }
 
@@ -593,16 +1001,24 @@ function updateStatusPill() {
     return;
   }
 
+  if (voiceUi.uploading || voiceUi.transcribing) {
+    statusDot.classList.add('thinking');
+    statusText.textContent = '⏳ Transcribing voice command…';
+    return;
+  }
+
   if (agy.thinking) {
     statusDot.classList.add('thinking');
     const stepText =
       liveToolSteps.length > 0
-        ? liveToolSteps.map((t) => `Calling ${t}…`).join(' → ')
+        ? liveToolSteps.map((t) => `Updating ${formatToolStepLabel(t)}…`).join(' → ')
         : `Helium (${agy.model || 'gemini-helium-low'}) composing…`;
     statusText.textContent = stepText;
   } else if (agy.connected) {
     statusDot.classList.add('connected');
-    const micLabel = ears.speechActive ? ' · 🎙 Listening' : '';
+    const micLabel = ears.speechActive
+      ? (voiceUi.speaking ? ' · 🟢 Hearing you' : ' · 🎙 Listening')
+      : '';
     statusText.textContent = `Helium · ${agy.model || 'gemini-helium-low'} ready${micLabel}`;
   } else if (agy.lastError) {
     statusText.textContent = `agy: ${agy.lastError}`;
@@ -611,11 +1027,28 @@ function updateStatusPill() {
   }
 }
 
-// Dual-Path Ears (Talk Audio -> Gemini Helium Native Audio + Hum-to-MIDI)
+// Dual-Path Ears (Talk Audio -> Local Fast STT / Gemini Helium Audio + Hum-to-MIDI)
 const ears = new StudioEars({
   onSpeaking: (speaking) => audio.setSpeechDucking(speaking),
   getMicFilter: () => micFilter.value === 'filtered',
+  getMicDeviceId: () => micDeviceSelect.value || micDeviceSelect.dataset.savedDevice || '',
   getBpm: () => state?.bpm || 122,
+  onUploadState: ({ active, queued }) => {
+    voiceUi.uploading = Boolean(active);
+    voiceUi.pending = Number(queued) || 0;
+    if (active) {
+      clearTimeout(voiceUi.hideTimer);
+      voiceUi.transcribing = true;
+      voiceUi.outcome = '';
+      voiceUi.outcomeKind = '';
+    }
+    renderVoiceBar();
+    updateStatusPill();
+  },
+  onDeadMic: (isDead) => {
+    voiceUi.deadMic = Boolean(isDead);
+    renderVoiceBar();
+  },
   onVoiceAudio: async (blob, durationMs, signal) => {
     const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}`, {
       method: 'POST',
@@ -633,14 +1066,29 @@ const ears = new StudioEars({
   onLevel: displayVoiceStatus,
   onInterim: (text) => {
     interimCaption.textContent = text || '';
+    if (text && /Too short|queue full|failed/i.test(text)) {
+      voiceUi.outcome = text;
+      voiceUi.outcomeKind = /failed/i.test(text) ? 'error' : 'warn';
+      renderVoiceBar();
+      scheduleVoiceIdleHide(6500);
+    }
   },
   onSpeechStatus: (active, label) => {
     syncMicControls();
-    micFilter.disabled = Boolean(ears.listener);
     btnMic.classList.toggle('live', active);
-    btnMic.textContent = active ? 'Stop · Space' : ears.listener ? 'Cancel · Space' : 'Listen · Space';
+    btnMic.textContent = active ? '⏹ Stop · Space' : ears.listener ? 'Cancel · Space' : '🎙 Listen · Space';
     btnMic.setAttribute('aria-pressed', String(active));
-    btnMic.title = active ? 'Stop listening (Space). Escape discards unfinished speech.' : 'Start continuous voice commands (Space or M)';
+    btnMic.title = active
+      ? 'Stop hands-free listening (Space). Enter sends now; Escape discards unfinished speech.'
+      : 'Start hands-free voice commands (Space or M)';
+    if (active) {
+      refreshMicDevices();
+    } else if (!ears.commands.length && !voiceUi.uploading) {
+      voiceUi.speaking = false;
+      voiceUi.deadMic = false;
+      voiceUi.rms = 0;
+      scheduleVoiceIdleHide(6000);
+    }
     if (!active && label !== 'Mic off') interimCaption.textContent = label;
     if (active || label === 'Mic off') interimCaption.textContent = '';
     displayVoiceStatus(false, ears.commands.length);
@@ -746,10 +1194,88 @@ btnMic.addEventListener('click', async () => {
 
 window.addEventListener('pagehide', () => ears.stopSpeech(false));
 
+// Mic popover, device enumeration, and live switching
+async function refreshMicDevices() {
+  const devices = await ears.listAudioInputs();
+  const desired = micDeviceSelect.value || micDeviceSelect.dataset.savedDevice || '';
+  micDeviceSelect.innerHTML = '<option value="">System default microphone</option>';
+  let matched = false;
+  for (const dev of devices) {
+    if (!dev.deviceId) continue;
+    const opt = document.createElement('option');
+    opt.value = dev.deviceId;
+    opt.textContent = dev.label;
+    if (dev.deviceId === desired) matched = true;
+    micDeviceSelect.appendChild(opt);
+  }
+  if (matched) micDeviceSelect.value = desired;
+}
+
+function toggleMicPopover(force = null) {
+  const open = force !== null ? Boolean(force) : micPopover.classList.contains('hidden');
+  micPopover.classList.toggle('hidden', !open);
+  btnMicSettings.setAttribute('aria-expanded', String(open));
+  if (open) refreshMicDevices();
+}
+
+btnMicSettings.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleMicPopover();
+});
+micPopoverClose.addEventListener('click', () => toggleMicPopover(false));
+document.addEventListener('click', (e) => {
+  if (!micPopover.classList.contains('hidden') && !e.target.closest('#mic-popover') && !e.target.closest('#btn-mic-settings') && !e.target.closest('#btn-voice-mic-pick')) {
+    toggleMicPopover(false);
+  }
+});
+
+micFilter.addEventListener('change', async () => {
+  try { localStorage.setItem('helium.commandMic', micFilter.value); } catch { /* Session only. */ }
+  if (ears.listener) {
+    await ears.restartSpeech();
+  }
+});
+
+micDeviceSelect.addEventListener('change', async () => {
+  micDeviceSelect.dataset.savedDevice = micDeviceSelect.value;
+  try { localStorage.setItem('helium.commandMicDevice', micDeviceSelect.value); } catch { /* Session only. */ }
+  if (ears.listener) {
+    await ears.restartSpeech();
+  }
+});
+
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  refreshMicDevices();
+});
+
+btnSendNow.addEventListener('click', () => {
+  ears.flushSpeech();
+});
+
+btnVoiceCorrect.addEventListener('click', () => {
+  if (!voiceUi.lastTranscript) return;
+  promptInput.value = voiceUi.lastTranscript;
+  promptInput.focus();
+  promptInput.select();
+});
+
+btnVoiceUndo.addEventListener('click', () => {
+  if (!btnUndo.disabled) {
+    btnUndo.click();
+    voiceUi.canUndo = false;
+    renderVoiceBar();
+  }
+});
+
+btnVoiceMicPick.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleMicPopover(true);
+});
+
 btnHum.addEventListener('click', () => toggleMicMode(async () => {
   const active = await ears.toggleHum();
   btnHum.classList.toggle('hum-live', active);
-  btnHum.textContent = active ? 'Finish melody' : 'Hum melody';
+  btnHum.textContent = active ? 'Finish melody' : '🎵 Hum';
 }));
 
 btnVocal.addEventListener('click', async () => {
@@ -1090,9 +1616,20 @@ promptForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   await ensureAudioUnlocked();
   const text = promptInput.value.trim();
-  if (!text) return;
+  if (!text) {
+    if (ears.speechActive && voiceUi.speaking) ears.flushSpeech();
+    return;
+  }
   promptInput.value = '';
   editVoice.disabled = false;
+  clearTimeout(voiceUi.hideTimer);
+  voiceUi.heard = `“${text}”`;
+  voiceUi.lastTranscript = text;
+  voiceUi.composing = true;
+  voiceUi.outcome = '';
+  voiceUi.outcomeKind = '';
+  voiceUi.canUndo = false;
+  renderVoiceBar();
   sendWs({ type: 'voice_prompt', transcript: text, source: 'voice_engine' });
 });
 
@@ -1101,6 +1638,16 @@ document.querySelectorAll('.chip').forEach((chip) => {
     await ensureAudioUnlocked();
     const prompt = chip.getAttribute('data-prompt');
     if (prompt) {
+      chip.classList.add('sending');
+      setTimeout(() => chip.classList.remove('sending'), 550);
+      clearTimeout(voiceUi.hideTimer);
+      voiceUi.heard = `“${prompt}”`;
+      voiceUi.lastTranscript = prompt;
+      voiceUi.composing = true;
+      voiceUi.outcome = '';
+      voiceUi.outcomeKind = '';
+      voiceUi.canUndo = false;
+      renderVoiceBar();
       sendWs({ type: 'voice_prompt', transcript: prompt, source: 'voice_engine' });
     }
   });
@@ -1194,9 +1741,17 @@ function renderSetupStatus(info) {
     : 'Optional for compressed uploads. Listen sends WAV audio directly.';
 
   chkSttDot.className = `chk-dot ${info.sttFound ? 'ok' : 'warn'}`;
+  const sttMeta = [info.sttBackend, info.sttEngine, info.sttModel].filter(Boolean).join(' · ');
   chkSttDetail.textContent = info.sttFound
-    ? `Detected (${info.sttBackend}): ${info.sttPath}`
+    ? `Detected (${sttMeta}): ${info.sttPath}`
     : 'Not installed — seamlessly using Native Gemini Helium Audio listening';
+
+  if (chkToolsDot && chkToolsDetail) {
+    chkToolsDot.className = `chk-dot ${info.allowDawTools ? 'ok' : 'warn'}`;
+    chkToolsDetail.textContent = info.allowDawTools
+      ? 'Enabled in .studio-config.json (19 studio tools permitted)'
+      : 'Not enabled — if commands transcribe without editing tracks, add {"allowDawTools": true} to .studio-config.json and restart.';
+  }
 
   if (info.sttMode && setupSttModeSelect) {
     setupSttModeSelect.value = info.sttMode;
@@ -1251,6 +1806,26 @@ btnSetup.addEventListener('click', openSetupModal);
 setupCloseBtn.addEventListener('click', closeSetupModal);
 setupSkipBtn.addEventListener('click', closeSetupModal);
 
+function openHelpModal() {
+  toggleMicPopover(false);
+  helpModal.classList.remove('hidden');
+}
+
+function closeHelpModal() {
+  helpModal.classList.add('hidden');
+}
+
+btnHelp?.addEventListener('click', openHelpModal);
+helpCloseBtn?.addEventListener('click', closeHelpModal);
+helpDoneBtn?.addEventListener('click', closeHelpModal);
+helpMicBtn?.addEventListener('click', () => {
+  closeHelpModal();
+  toggleMicPopover(true);
+});
+helpModal?.addEventListener('click', (e) => {
+  if (e.target === helpModal) closeHelpModal();
+});
+
 setupForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   setupConnectBtn.disabled = true;
@@ -1287,20 +1862,36 @@ setupForm.addEventListener('submit', async (e) => {
   }
 });
 
-// Keyboard shortcuts (ignored while typing inside input or setup modal)
+// Keyboard shortcuts (ignored while typing inside input or modals)
 window.addEventListener('keydown', async (e) => {
   if (e.isComposing) return;
-  if (e.key === 'Escape' && (ears.listener || ears.commands.length)) {
-    ears.stopSpeech(false);
-    return;
+  if (e.key === 'Escape') {
+    if (!micPopover.classList.contains('hidden')) {
+      toggleMicPopover(false);
+      return;
+    }
+    if (helpModal && !helpModal.classList.contains('hidden')) {
+      closeHelpModal();
+      return;
+    }
+    if (ears.listener || ears.commands.length) {
+      ears.stopSpeech(false);
+      return;
+    }
   }
   if (
     e.target?.closest?.('input, textarea, select, [contenteditable="true"]') ||
-    !setupModal.classList.contains('hidden')
+    !setupModal.classList.contains('hidden') ||
+    (helpModal && !helpModal.classList.contains('hidden'))
   ) {
     if (e.key === 'Escape' && !setupModal.classList.contains('hidden')) {
       closeSetupModal();
     }
+    return;
+  }
+  if (e.key === 'Enter' && ears.speechActive && voiceUi.speaking) {
+    e.preventDefault();
+    ears.flushSpeech();
     return;
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -1327,6 +1918,8 @@ window.addEventListener('keydown', async (e) => {
     if (e.repeat) return;
     if (e.shiftKey) btnPlay.click();
     else btnMic.click();
+  } else if (e.key === '?') {
+    openHelpModal();
   } else if (e.key.toLowerCase() === 'f') {
     toggleProjectionMode();
   } else if (e.key.toLowerCase() === 'j') {

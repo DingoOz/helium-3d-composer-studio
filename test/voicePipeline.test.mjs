@@ -6,8 +6,8 @@ import { StudioSession } from '../server/session.mjs';
 import { DAW_TOOLS } from '../server/mcp.mjs';
 import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
-import { cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { computeFrameStats, detectPitchHz, SpeechSegments, StudioEars } from '../public/ears.js';
+import { buildVoxtypeArgs, cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
+import { computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
@@ -110,10 +110,27 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     );
   });
 
-  it('cleans noise labels without rewriting musical requests', () => {
+  it('cleans noise labels and silence hallucinations without rewriting musical requests', () => {
     assert.equal(cleanTranscriptOutput('(gasping) [BLANK_AUDIO] (silence)'), '');
+    assert.equal(cleanTranscriptOutput('Thanks for watching!'), '');
+    assert.equal(cleanTranscriptOutput('Thank you for watching.'), '');
+    assert.equal(cleanTranscriptOutput('Subtitles by Amara.org'), '');
     assert.equal(cleanTranscriptOutput('(background music) Add a drum beat.'), 'Add a drum beat.');
     assert.equal(cleanTranscriptOutput('Keep the keys (music box).'), 'Keep the keys (music box).');
+  });
+
+  it('builds fast whisper-prompted voxtype args when a local whisper model exists', () => {
+    const withWhisper = buildVoxtypeArgs('clip.wav', { whisperModel: '/models/ggml-base.en.bin' }, { engineOverride: '', threads: 6 });
+    assert.ok(withWhisper.includes('--engine') && withWhisper.includes('whisper'));
+    assert.ok(withWhisper.includes('--initial-prompt'));
+    assert.equal(withWhisper.at(-1), 'clip.wav');
+
+    const parakeetOnly = buildVoxtypeArgs('clip.wav', { whisperModel: '' }, { engineOverride: '', threads: 6 });
+    assert.deepEqual(parakeetOnly, ['--language', 'en', 'transcribe', 'clip.wav']);
+
+    const explicitOverride = buildVoxtypeArgs('clip.wav', { whisperModel: '/models/ggml-base.en.bin' }, { engineOverride: 'parakeet', threads: 4 });
+    assert.ok(explicitOverride.includes('--engine') && explicitOverride.includes('parakeet'));
+    assert.ok(!explicitOverride.includes('--initial-prompt'));
   });
 
   it('preserves a host-selected speech model across browser settings changes', async (t) => {
@@ -198,6 +215,10 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
       'Switch to 909 drums',
       'Nice organ sound please',
       'Cool bassline, make it louder',
+      'Only bass',
+      'Zoom out',
+      'Make it darker',
+      'Bring in the beat',
       'Dm7',
     ];
     for (const prompt of musicalPrompts) {
@@ -319,6 +340,83 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(commands[0].length, 375);
     assert.equal(segments.finish().length, 45);
     assert.equal(segments.finish(), null);
+  });
+
+  it('rejects low-frequency breath rumble, sustains quiet syllables, and trims dead-air tails', () => {
+    const segments = new SpeechSegments(48000);
+    const silent = new Float32Array(1536);
+    // Low-frequency 12 Hz breath pop/wind thump should be attenuated by 85 Hz HPF
+    const rumble = Float32Array.from({ length: 1536 }, (_, i) => 0.015 * Math.sin((2 * Math.PI * 12 * i) / 48000));
+    const loudVoice = Float32Array.from({ length: 1536 }, (_, i) => 0.025 * Math.sin((2 * Math.PI * 320 * i) / 48000));
+    // Soft continuation syllable below start threshold (0.004) but above sustain threshold (~0.0022)
+    const softTail = Float32Array.from({ length: 1536 }, (_, i) => 0.0042 * Math.sin((2 * Math.PI * 320 * i) / 48000));
+
+    for (let i = 0; i < 40; i++) assert.equal(segments.push(rumble), null);
+    assert.equal(segments.speaking, false);
+
+    // Clear HPF state with silence, then speak loud -> soft -> pause
+    for (let i = 0; i < 20; i++) segments.push(silent);
+    for (let i = 0; i < 5; i++) segments.push(loudVoice);
+    assert.equal(segments.speaking, true);
+    for (let i = 0; i < 10; i++) assert.equal(segments.push(softTail), null);
+    assert.equal(segments.speaking, true, 'Soft continuation syllable should keep utterance active via hysteresis');
+
+    let captured = null;
+    for (let i = 0; i < 40; i++) {
+      const res = segments.push(silent);
+      if (res) {
+        captured = res;
+        break;
+      }
+    }
+    assert.ok(captured, 'Utterance should finish on pause');
+    // Trailing silence should be trimmed down to ~8 frames instead of all 33 quiet frames
+    let trailingSilent = 0;
+    for (let i = captured.length - 1; i >= 0 && captured[i] === silent; i--) trailingSilent++;
+    assert.equal(trailingSilent, 8);
+  });
+
+  it('normalizes quiet speech to healthy RMS even in the presence of a loud plosive spike', () => {
+    const samples = new Float32Array(16000); // 1 second at 16 kHz
+    // Quiet speech (~0.018 amp -> ~0.0127 RMS) across middle 0.6s
+    for (let i = 3200; i < 12800; i++) {
+      samples[i] = 0.018 * Math.sin((2 * Math.PI * 260 * i) / 16000);
+    }
+    // Single loud plosive spike at sample 4000
+    samples[4000] = 0.85;
+    normalizeSpeechPcm(samples, 16000);
+
+    // Speech region should now have strong RMS (~0.12..0.20), not squashed by the spike
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = 6000; i < 12000; i++) sumSq += samples[i] * samples[i];
+    for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+    const speechRms = Math.sqrt(sumSq / 6000);
+    assert.ok(speechRms > 0.10 && speechRms < 0.24, `Expected healthy speech RMS, got ${speechRms}`);
+    assert.ok(peak <= 0.96, `Soft limiter should prevent hard clipping, got peak ${peak}`);
+
+    // Pure silence remains silence
+    const zeros = new Float32Array(1600);
+    normalizeSpeechPcm(zeros, 16000);
+    assert.equal(zeros.reduce((a, b) => a + Math.abs(b), 0), 0);
+  });
+
+  it('flushes an active spoken command immediately without closing the listener', () => {
+    const queued = [];
+    const ears = new StudioEars({});
+    ears.queueCommand = (frames, rate) => queued.push({ frames, rate });
+    const segments = new SpeechSegments(48000);
+    const voice = Float32Array.from({ length: 1536 }, (_, i) => 0.06 * Math.sin((2 * Math.PI * 300 * i) / 48000));
+    for (let i = 0; i < 6; i++) segments.push(voice);
+    assert.equal(segments.speaking, true);
+
+    ears.listener = { segments, ctx: { sampleRate: 48000 } };
+    ears.speechActive = true;
+    assert.equal(ears.flushSpeech(), true);
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].frames.length, 6);
+    assert.equal(ears.speechActive, true, 'Listener should stay open after flushing a phrase');
+    assert.equal(ears.flushSpeech(), false, 'Flushing while idle does nothing');
   });
 
   it('releases the mic and discards unsent commands on cancellation', () => {

@@ -19,46 +19,55 @@
         </div>
 
         <div class="controls-bar">
-          <button id="btn-play" class="pill-btn active" title="Play or pause (Shift+Space)" aria-keyshortcuts="Shift+Space">▶ Playing</button>
-          <button id="btn-undo" class="pill-btn" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
-          <button id="btn-redo" class="pill-btn" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
-          <button id="btn-save-take" class="pill-btn" title="Save current groove as a named Take">★ Save Take</button>
-          <select id="takes-select" class="pill-select" title="Restore a saved named Take">
-            <option value="">Takes (0)</option>
-          </select>
-          <select id="quantize-select" class="pill-select" title="Launch Quantization for chord/style transitions">
-            <option value="bar">Sync: Next Bar</option>
-            <option value="beat">Sync: Next Beat</option>
-            <option value="loop">Sync: Next Loop</option>
-            <option value="instant">Sync: Instant</option>
-          </select>
-          <select id="preset-select" class="pill-select" title="Launch a Starter Jam Preset">
-            <option value="">✨ Presets</option>
-          </select>
-          <select id="export-select" class="pill-select" title="Export MIDI / WAV / Stems or Save/Load .helium.json">
-            <option value="">⬇ Export / Project</option>
-            <option value="midi">Export Standard MIDI (.mid)</option>
-            <option value="wav">Export Stereo Mixdown (.wav)</option>
-            <option value="stems">Export Individual Stems (.zip)</option>
-            <option value="save_json">Save Project (.helium.json)</option>
-            <option value="load_json">Load Project (.helium.json)…</option>
-          </select>
-          <input id="project-file-input" type="file" accept=".json,.helium.json" class="hidden" />
-          <button id="btn-drawer" class="pill-btn" aria-controls="studio-drawer" aria-expanded="false" title="Toggle Studio Mixer & Piano Roll Drawer (D)">🎛 Studio</button>
-          <button id="btn-visuals" class="pill-btn" aria-controls="visuals-panel" aria-expanded="false" title="Customize 3D Visualizer: zoom, speed, colors, shapes (G)">🎨 Visuals</button>
-          <select id="model-select" class="pill-select" title="Gemini Helium Thinking Level (unmodified agy)">
-            <option value="gemini-helium-low">gemini-helium-low (Fastest)</option>
-            <option value="gemini-helium-medium">gemini-helium-medium</option>
-            <option value="gemini-helium-high">gemini-helium-high</option>
-            <option value="gemini-helium-xhigh">gemini-helium-xhigh</option>
-          </select>
-          <select id="midi-select" class="pill-select" title="Optional Web MIDI output to external DAW">
-            <option value="">MIDI Out: Built-in Web Audio</option>
-          </select>
-          <button id="btn-json" class="pill-btn active" title="Toggle JSON_STREAM (J)">JSON_STREAM</button>
-          <button id="btn-project" class="pill-btn" title="Full-screen Projection Mode (F)">Project (F)</button>
-          <button id="btn-setup" class="pill-btn" title="Link local agy CLI & check preflight">⚙ Setup</button>
-          <button id="btn-clear" class="pill-btn danger">Clear</button>
+          <div class="control-group" aria-label="Transport and history">
+            <button id="btn-play" class="pill-btn active" title="Play or pause (Shift+Space)" aria-keyshortcuts="Shift+Space">▶ Playing</button>
+            <button id="btn-undo" class="pill-btn" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+            <button id="btn-redo" class="pill-btn" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
+            <button id="btn-save-take" class="pill-btn" title="Save current groove as a named Take">★ Take</button>
+            <select id="takes-select" class="pill-select" title="Restore a saved named Take">
+              <option value="">Takes (0)</option>
+            </select>
+          </div>
+
+          <div class="control-group" aria-label="Studio tools">
+            <select id="preset-select" class="pill-select" title="Launch a Starter Jam Preset">
+              <option value="">✨ Presets</option>
+            </select>
+            <button id="btn-drawer" class="pill-btn" aria-controls="studio-drawer" aria-expanded="false" title="Toggle Studio Mixer & Piano Roll Drawer (D)">🎛 Studio</button>
+            <button id="btn-visuals" class="pill-btn" aria-controls="visuals-panel" aria-expanded="false" title="Customize 3D Visualizer: zoom, speed, colors, shapes (G)">🎨 Visuals</button>
+            <select id="export-select" class="pill-select" title="Export MIDI / WAV / Stems or Save/Load .helium.json">
+              <option value="">⬇ Export</option>
+              <option value="midi">Export Standard MIDI (.mid)</option>
+              <option value="wav">Export Stereo Mixdown (.wav)</option>
+              <option value="stems">Export Individual Stems (.zip)</option>
+              <option value="save_json">Save Project (.helium.json)</option>
+              <option value="load_json">Load Project (.helium.json)…</option>
+            </select>
+            <input id="project-file-input" type="file" accept=".json,.helium.json" class="hidden" />
+          </div>
+
+          <div class="control-group" aria-label="Engine and display">
+            <select id="quantize-select" class="pill-select" title="Launch Quantization for chord/style transitions">
+              <option value="bar">Sync: Next Bar</option>
+              <option value="beat">Sync: Next Beat</option>
+              <option value="loop">Sync: Next Loop</option>
+              <option value="instant">Sync: Instant</option>
+            </select>
+            <select id="model-select" class="pill-select" title="Gemini Helium Thinking Level (unmodified agy)">
+              <option value="gemini-helium-low">Helium Low (Fastest)</option>
+              <option value="gemini-helium-medium">Helium Medium</option>
+              <option value="gemini-helium-high">Helium High</option>
+              <option value="gemini-helium-xhigh">Helium XHigh</option>
+            </select>
+            <select id="midi-select" class="pill-select" title="Optional Web MIDI output to external DAW">
+              <option value="">MIDI Out: Built-in</option>
+            </select>
+            <button id="btn-json" class="pill-btn active" title="Toggle JSON_STREAM log (J)">Log</button>
+            <button id="btn-project" class="pill-btn" title="Full-screen Projection Mode (F)">Project</button>
+            <button id="btn-setup" class="pill-btn" title="Link local agy CLI & check preflight">⚙ Setup</button>
+            <button id="btn-help" class="pill-btn" title="Voice guide & keyboard shortcuts (?)" aria-keyshortcuts="?">?</button>
+            <button id="btn-clear" class="pill-btn danger" title="Clear all tracks">Clear</button>
+          </div>
         </div>
       </header>
 
@@ -204,13 +213,31 @@
       <!-- Bottom Prompt Dock + Minimal Projection Pill -->
       <footer class="bottom-zone">
         <div id="voice-bar" hidden>
-          <span id="voice-activity"></span>
-          <span id="voice-heard" aria-live="polite"></span>
+          <div class="voice-bar-left">
+            <span id="voice-state-dot" class="voice-state-dot" aria-hidden="true"></span>
+            <span id="voice-activity"></span>
+            <div id="voice-meter" class="voice-meter" hidden aria-hidden="true" title="Live microphone level">
+              <div id="voice-meter-fill" class="voice-meter-fill"></div>
+              <div id="voice-meter-threshold" class="voice-meter-threshold"></div>
+            </div>
+            <button type="button" id="btn-send-now" class="voice-action-btn primary" hidden title="Send what you just said immediately (Enter)">Send now</button>
+          </div>
+          <div class="voice-bar-main">
+            <span id="voice-heard" aria-live="polite"></span>
+            <span id="voice-outcome" class="voice-outcome" hidden></span>
+            <span id="voice-live-tools" class="voice-live-tools" hidden></span>
+          </div>
+          <div id="voice-actions" class="voice-bar-actions">
+            <button type="button" id="btn-voice-correct" class="voice-action-btn" hidden title="Edit this transcript and resend">Correct</button>
+            <button type="button" id="btn-voice-undo" class="voice-action-btn" hidden title="Undo last musical edit (Ctrl+Z)">Undo</button>
+            <button type="button" id="btn-voice-mic-pick" class="voice-action-btn" hidden title="Choose microphone or noise filter">Mic settings</button>
+          </div>
         </div>
-        <div id="interim-caption" class="interim-caption"></div>
+        <div id="interim-caption" class="interim-caption" role="status" aria-live="polite"></div>
 
         <div class="prompt-dock">
           <div class="quick-chips">
+            <span class="chips-label">Try saying or clicking:</span>
             <button class="chip" data-prompt="We want some chords.">We want some chords</button>
             <button class="chip" data-prompt="We want them to be kind of disco-y.">Kind of disco-y</button>
             <button class="chip" data-prompt="D minor 7, 2 bars, into F major 7, into G.">Dm7 (2 bars) → Fmaj7 → G</button>
@@ -220,28 +247,52 @@
             <button class="chip" data-prompt="That's sick.">“That's sick.” (chatter test)</button>
           </div>
 
-          <form id="prompt-form" class="input-bar">
-            <select id="mic-filter" class="mic-btn" aria-label="Command mic processing" title="Natural mic keeps soft consonants. Filtered mic boosts quiet voices and suppresses background noise. Both use echo cancellation. Stop listening to switch.">
-              <option value="filtered">Filtered mic</option>
-              <option value="natural">Natural mic</option>
-            </select>
-            <button type="button" id="btn-mic" class="mic-btn" title="Start continuous voice commands (Space or M)" aria-keyshortcuts="Space M" aria-pressed="false">
-              Listen · Space
-            </button>
-            <button type="button" id="btn-hum" class="mic-btn" title="Hum a melody to turn it into notes (H)" aria-keyshortcuts="H">
-              Hum melody
-            </button>
-            <button type="button" id="btn-vocal" class="mic-btn" title="Count four beats, then record and repeat your voice (V)" aria-keyshortcuts="V">
-              Record loop
-            </button>
-            <input
-              id="prompt-input"
-              type="text"
-              autocomplete="off"
-              placeholder='Type a request, e.g. “Add a bass line”'
-            />
-            <button type="submit" class="send-btn">Send to Helium</button>
-          </form>
+          <div class="input-bar-wrap">
+            <div id="mic-popover" class="mic-popover hidden" role="dialog" aria-label="Microphone settings">
+              <div class="mic-popover-head">
+                <span>🎙 Microphone Settings</span>
+                <button type="button" id="mic-popover-close" class="mute-btn" title="Close">✕</button>
+              </div>
+              <label class="mic-popover-field">
+                <span>Input microphone</span>
+                <select id="mic-device" class="pill-select">
+                  <option value="">System default microphone</option>
+                </select>
+              </label>
+              <label class="mic-popover-field">
+                <span>Voice processing</span>
+                <select id="mic-filter" class="pill-select" aria-label="Command mic processing" title="Clear voice preserves soft word starts and boosts quiet speech cleanly. Noisy room enables browser noise suppression and auto-gain. Switches live.">
+                  <option value="natural">Clear voice (recommended)</option>
+                  <option value="filtered">Noisy room filter</option>
+                </select>
+              </label>
+              <p class="mic-popover-tip">
+                Press <code>Space</code> once for hands-free listening. Speak naturally and pause ~1s, or press <code>Enter</code> to send immediately. Changes apply live.
+              </p>
+            </div>
+
+            <form id="prompt-form" class="input-bar">
+              <button type="button" id="btn-mic" class="mic-btn" title="Start hands-free voice commands (Space or M). Press again to stop; Esc cancels." aria-keyshortcuts="Space M" aria-pressed="false">
+                🎙 Listen · Space
+              </button>
+              <button type="button" id="btn-mic-settings" class="mic-gear-btn" aria-controls="mic-popover" aria-expanded="false" title="Choose microphone input & voice processing">
+                ▾
+              </button>
+              <button type="button" id="btn-hum" class="mic-btn" title="Hum a melody to turn it into synth notes (H)" aria-keyshortcuts="H">
+                🎵 Hum
+              </button>
+              <button type="button" id="btn-vocal" class="mic-btn" title="Count four beats, then record a synced vocal loop (V)" aria-keyshortcuts="V">
+                Record loop
+              </button>
+              <input
+                id="prompt-input"
+                type="text"
+                autocomplete="off"
+                placeholder='Speak (Space) or type a request, e.g. “Add a funky bass line”'
+              />
+              <button type="submit" class="send-btn">Send</button>
+            </form>
+          </div>
         </div>
 
         <div id="status-pill" class="status-pill" title="Click to toggle Projection Mode (F)">
@@ -327,6 +378,13 @@
               <div id="chk-stt-detail" class="check-detail">Checking…</div>
             </div>
           </div>
+          <div class="check-row">
+            <span id="chk-tools-dot" class="chk-dot"></span>
+            <div class="check-info">
+              <div class="check-title">Live DAW MCP Tool Access (<code>allowDawTools</code>)</div>
+              <div id="chk-tools-detail" class="check-detail">Checking…</div>
+            </div>
+          </div>
         </div>
 
         <div id="setup-error-box" class="setup-error hidden"></div>
@@ -380,6 +438,66 @@
             <button type="submit" id="setup-connect-btn" class="send-btn">Test &amp; Connect agy</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Quick Voice Guide & Keyboard Shortcuts Modal -->
+    <div id="help-modal" class="setup-backdrop hidden" role="dialog" aria-modal="true" aria-label="Voice guide and keyboard shortcuts">
+      <div class="setup-card help-card">
+        <div class="setup-header">
+          <div>
+            <h2>Voice Jam Guide &amp; Shortcuts</h2>
+            <p class="setup-sub">
+              Speak naturally while the loop plays. Your music gently ducks while you talk and updates on the beat.
+            </p>
+          </div>
+          <button type="button" id="help-close-btn" class="mute-btn" title="Close (Esc)">✕</button>
+        </div>
+
+        <div class="help-section">
+          <div class="steps-title">How Hands-Free Voice Works</div>
+          <ol class="help-steps">
+            <li>Press <code>Space</code> once (or click <strong>🎙 Listen</strong>) — the mic stays open between commands.</li>
+            <li>Watch the live green level bar as you speak. Pause ~1 second to send, or press <code>Enter</code> / <strong>Send now</strong> immediately.</li>
+            <li>If a word is misheard, click <strong>Correct</strong> in the voice bar to edit &amp; resend. Click <strong>Undo</strong> (or <code>Ctrl+Z</code>) anytime.</li>
+          </ol>
+        </div>
+
+        <div class="help-section">
+          <div class="steps-title">Things You Can Say</div>
+          <div class="help-examples">
+            <span>“Add a funky bass line”</span>
+            <span>“Make it disco-y with 909 drums”</span>
+            <span>“Dm7 for 2 bars, then Fmaj7, then G”</span>
+            <span>“Switch chords to an organ sound”</span>
+            <span>“Mute the drums” / “Solo the bass”</span>
+            <span>“Slow down a bit” / “Set tempo to 118”</span>
+            <span>“Add a sparkling arpeggiator on top”</span>
+            <span>“Zoom out and switch to wireframe”</span>
+            <span>“Undo that” / “Save this as Take 1”</span>
+          </div>
+        </div>
+
+        <div class="help-section">
+          <div class="steps-title">Keyboard Shortcuts</div>
+          <div class="shortcut-grid">
+            <div><kbd>Space</kbd> / <kbd>M</kbd></div><div>Start / stop hands-free listening</div>
+            <div><kbd>Enter</kbd></div><div>Send spoken phrase immediately (while speaking)</div>
+            <div><kbd>Esc</kbd></div><div>Cancel unfinished speech or close panels</div>
+            <div><kbd>Shift</kbd>+<kbd>Space</kbd></div><div>Play / pause studio transport</div>
+            <div><kbd>H</kbd></div><div>Hum a melody → synth lead notes</div>
+            <div><kbd>V</kbd></div><div>4-beat count-in → record vocal loop</div>
+            <div><kbd>D</kbd> / <kbd>G</kbd></div><div>Toggle Studio Mixer/Piano Roll / 3D Visuals</div>
+            <div><kbd>J</kbd> / <kbd>F</kbd></div><div>Toggle JSON Log / Full-screen Projection</div>
+            <div><kbd>Ctrl</kbd>+<kbd>Z</kbd></div><div>Undo (<code>Ctrl+Shift+Z</code> to Redo)</div>
+            <div><kbd>-</kbd> / <kbd>=</kbd></div><div>Zoom 3D camera out / in (or scroll wheel)</div>
+          </div>
+        </div>
+
+        <div class="setup-actions">
+          <button type="button" id="help-mic-btn" class="pill-btn">🎙 Mic Settings</button>
+          <button type="button" id="help-done-btn" class="send-btn">Got it</button>
+        </div>
       </div>
     </div>
 
