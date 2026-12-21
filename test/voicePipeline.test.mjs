@@ -7,7 +7,7 @@ import { DAW_TOOLS } from '../server/mcp.mjs';
 import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { buildVoxtypeArgs, cleanTranscriptOutput, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
+import { buildMicConstraints, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
@@ -399,6 +399,65 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     const zeros = new Float32Array(1600);
     normalizeSpeechPcm(zeros, 16000);
     assert.equal(zeros.reduce((a, b) => a + Math.abs(b), 0), 0);
+  });
+
+  it('bypasses WebRTC echo cancellation in direct headphones mode and supports speaker/filter modes', () => {
+    assert.deepEqual(buildMicConstraints('direct'), {
+      channelCount: 1,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    });
+    assert.deepEqual(buildMicConstraints('natural', 'usb-headset'), {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
+      deviceId: { ideal: 'usb-headset' },
+    });
+    assert.deepEqual(buildMicConstraints('filtered'), {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    });
+  });
+
+  it('captures uninterrupted push-to-talk phrases across pauses and converts taps cleanly to hands-free', () => {
+    const queued = [];
+    const ears = new StudioEars({});
+    ears.queueCommand = (frames, rate) => queued.push({ frames, rate });
+
+    // Hold-to-talk session retains ALL frames (even long thinking pauses) until release
+    const silent = new Float32Array(1536);
+    const voice = Float32Array.from({ length: 1536 }, (_, i) => 0.004 * Math.sin((2 * Math.PI * 240 * i) / 48000));
+    const session = {
+      segments: new SpeechSegments(48000),
+      holdMode: true,
+      manualFrames: [...Array(6).fill(voice), ...Array(45).fill(silent), ...Array(6).fill(voice)],
+      ctx: { sampleRate: 48000, close: () => Promise.resolve() },
+    };
+    ears.listener = session;
+    ears.speechActive = true;
+    ears.holdMode = true;
+    ears.stopSpeech(true);
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].frames.length, 57, 'Push-to-talk must send the full uninterrupted phrase');
+    assert.equal(ears.holdMode, false);
+
+    // Quick tap switches seamlessly to hands-free and preserves already-captured frames
+    const tapSession = {
+      segments: new SpeechSegments(48000),
+      holdMode: true,
+      manualFrames: Array(5).fill(voice),
+      ctx: { sampleRate: 48000 },
+    };
+    ears.listener = tapSession;
+    ears.speechActive = true;
+    ears.holdMode = true;
+    assert.equal(ears.switchToHandsFree(), true);
+    assert.equal(tapSession.holdMode, false);
+    assert.equal(tapSession.segments.speaking, true, 'Early frames spoken during tap should carry into hands-free');
   });
 
   it('flushes an active spoken command immediately without closing the listener', () => {

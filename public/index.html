@@ -228,9 +228,11 @@
             <span id="voice-live-tools" class="voice-live-tools" hidden></span>
           </div>
           <div id="voice-actions" class="voice-bar-actions">
+            <button type="button" id="btn-voice-mode" class="voice-action-btn" hidden title="Switch between Headphones Direct (no AEC dropouts) and Speakers Echo Cancel">🎧 Direct</button>
+            <button type="button" id="btn-voice-device" class="voice-action-btn device-pill" hidden title="Active microphone — click to switch microphone">🎙 Mic ▾</button>
             <button type="button" id="btn-voice-correct" class="voice-action-btn" hidden title="Edit this transcript and resend">Correct</button>
             <button type="button" id="btn-voice-undo" class="voice-action-btn" hidden title="Undo last musical edit (Ctrl+Z)">Undo</button>
-            <button type="button" id="btn-voice-mic-pick" class="voice-action-btn" hidden title="Choose microphone or noise filter">Mic settings</button>
+            <button type="button" id="btn-voice-mic-pick" class="voice-action-btn" hidden title="Choose microphone or audio mode">Mic settings</button>
           </div>
         </div>
         <div id="interim-caption" class="interim-caption" role="status" aria-live="polite"></div>
@@ -260,20 +262,21 @@
                 </select>
               </label>
               <label class="mic-popover-field">
-                <span>Voice processing</span>
-                <select id="mic-filter" class="pill-select" aria-label="Command mic processing" title="Clear voice preserves soft word starts and boosts quiet speech cleanly. Noisy room enables browser noise suppression and auto-gain. Switches live.">
-                  <option value="natural">Clear voice (recommended)</option>
-                  <option value="filtered">Noisy room filter</option>
+                <span>Audio mode</span>
+                <select id="mic-filter" class="pill-select" aria-label="Command mic processing" title="Headphones / Direct disables Chromium WebRTC echo-cancellation so your voice is never dropped mid-sentence. Use Speakers mode only if playing through open speakers without headphones.">
+                  <option value="direct">Headphones / Direct (recommended — no dropouts)</option>
+                  <option value="natural">Speakers (echo cancellation only)</option>
+                  <option value="filtered">Noisy room + speakers (echo + noise filter)</option>
                 </select>
               </label>
               <p class="mic-popover-tip">
-                Press <code>Space</code> once for hands-free listening. Speak naturally and pause ~1s, or press <code>Enter</code> to send immediately. Changes apply live.
+                <strong>Hold <code>Space</code></strong> to talk without any pause cutoffs (release to send), or <strong>tap <code>Space</code></strong> for hands-free listening. Changes apply live.
               </p>
             </div>
 
             <form id="prompt-form" class="input-bar">
-              <button type="button" id="btn-mic" class="mic-btn" title="Start hands-free voice commands (Space or M). Press again to stop; Esc cancels." aria-keyshortcuts="Space M" aria-pressed="false">
-                🎙 Listen · Space
+              <button type="button" id="btn-mic" class="mic-btn" title="Hold Space to talk (release to send) or tap Space for hands-free listening (M also toggles). Esc cancels." aria-keyshortcuts="Space M" aria-pressed="false">
+                🎙 Talk · Space
               </button>
               <button type="button" id="btn-mic-settings" class="mic-gear-btn" aria-controls="mic-popover" aria-expanded="false" title="Choose microphone input & voice processing">
                 ▾
@@ -455,11 +458,11 @@
         </div>
 
         <div class="help-section">
-          <div class="steps-title">How Hands-Free Voice Works</div>
+          <div class="steps-title">How Voice Commands Work</div>
           <ol class="help-steps">
-            <li>Press <code>Space</code> once (or click <strong>🎙 Listen</strong>) — the mic stays open between commands.</li>
-            <li>Watch the live green level bar as you speak. Pause ~1 second to send, or press <code>Enter</code> / <strong>Send now</strong> immediately.</li>
-            <li>If a word is misheard, click <strong>Correct</strong> in the voice bar to edit &amp; resend. Click <strong>Undo</strong> (or <code>Ctrl+Z</code>) anytime.</li>
+            <li><strong>Push-to-Talk (most reliable):</strong> Hold <code>Space</code> while you speak your full command, then release to send immediately with zero pause cutoffs.</li>
+            <li><strong>Hands-Free:</strong> Tap <code>Space</code> once (or click <strong>🎙 Talk</strong>) to keep the mic open. Pause ~1.2s between commands, or press <code>Enter</code> / <strong>Send now</strong>.</li>
+            <li><strong>Headphones vs Speakers:</strong> Default <strong>🎧 Direct</strong> mode bypasses browser echo cancellation so separate mics &amp; headphones never suffer mid-sentence dropouts. Switch mics or audio mode anytime from the voice bar.</li>
           </ol>
         </div>
 
@@ -481,7 +484,8 @@
         <div class="help-section">
           <div class="steps-title">Keyboard Shortcuts</div>
           <div class="shortcut-grid">
-            <div><kbd>Space</kbd> / <kbd>M</kbd></div><div>Start / stop hands-free listening</div>
+            <div><kbd>Hold Space</kbd></div><div>Push-to-Talk — speak full command, release to send</div>
+            <div><kbd>Tap Space</kbd> / <kbd>M</kbd></div><div>Toggle hands-free continuous listening</div>
             <div><kbd>Enter</kbd></div><div>Send spoken phrase immediately (while speaking)</div>
             <div><kbd>Esc</kbd></div><div>Cancel unfinished speech or close panels</div>
             <div><kbd>Shift</kbd>+<kbd>Space</kbd></div><div>Play / pause studio transport</div>

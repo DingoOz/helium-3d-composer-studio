@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 export const STUDIO_STT_PROMPT =
-  'Music studio commands: add a bassline, bass line, chords, drum beat, drums, disco, house, funk, techno, hip hop, synthwave, ambient, lofi, organ, piano, rhodes, strings, pad, arp, arpeggiator, lead synth, tempo, BPM, faster, slower, play, pause, stop, mute, unmute, solo, undo, redo, clear, save take, only bass, only drums, Dm7, Fmaj7, G.';
+  'Music studio commands: set the beats per minute, BPM, tempo, faster, slower, add a bassline, bass line, chords, drum beat, drums, disco, house, funk, techno, hip hop, synthwave, ambient, lofi, organ, piano, rhodes, strings, pad, arp, arpeggiator, lead synth, first bar, second bar, third bar, fourth bar, play, pause, stop, mute, unmute, solo, undo, redo, clear, save take, only bass, only drums, drop the bass, drop the kick, Dm7, Fmaj7, G.';
 
 // Known Whisper / caption-training hallucinations produced on pure silence or breath noise.
 const HALLUCINATION_ONLY_RE =

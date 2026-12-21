@@ -98,11 +98,26 @@ export function computeFrameStats(buf) {
 // This module also runs in the audio rendering thread. Keep the mic off the
 // speaker graph and deliver uniform frames even when the visualizer is idle.
 const FRAME_MS = 32;
-const PRE_ROLL_FRAMES = 20; // ~640 ms lead-in so first consonants survive onset detection
-const QUIET_TIMEOUT_MS = 1050; // ~1.05 s natural pause finishes an utterance
+const PRE_ROLL_FRAMES = 22; // ~704 ms lead-in so first consonants survive onset detection
+const QUIET_TIMEOUT_MS = 1200; // ~1.2 s natural pause finishes an utterance without mid-sentence chopping
 const TAIL_KEEP_FRAMES = 8; // ~256 ms trailing room tail; trims excess dead air for faster STT
 const MAX_CLIP_MS = 12000;
+const MAX_MANUAL_MS = 15000;
 const HPF_CUTOFF_HZ = 85;
+
+export function buildMicConstraints(mode = 'direct', deviceId = '') {
+  // 'direct' bypasses Chromium's WebRTC AEC3/APM completely so headphones +
+  // separate mics never suffer mid-sentence double-talk/echo-suppression dropouts.
+  const normalized = mode === 'filtered' || mode === 'natural' || mode === 'direct' ? mode : 'direct';
+  const audio = {
+    channelCount: 1,
+    echoCancellation: normalized !== 'direct',
+    noiseSuppression: normalized === 'filtered',
+    autoGainControl: normalized === 'filtered',
+  };
+  if (deviceId) audio.deviceId = { ideal: deviceId };
+  return audio;
+}
 
 if (typeof AudioWorkletProcessor !== 'undefined') {
   class CommandInput extends AudioWorkletProcessor {
@@ -156,7 +171,7 @@ function highPassFrame(frame, state, sampleRate = 48000) {
 export function hasSustainedInput(levels) {
   let peak = 0;
   for (const frame of levels) peak = Math.max(peak, frame.rms);
-  const floor = Math.max(0.002, peak * 0.04);
+  const floor = Math.max(0.0012, peak * 0.04);
   let activeMs = 0;
   for (const { rms, ms } of levels) {
     if (rms >= floor) activeMs += ms;
@@ -179,9 +194,9 @@ export function normalizeSpeechPcm(samples, sampleRate = 16000) {
     winRms.push(r);
     if (r > maxWinRms) maxWinRms = r;
   }
-  if (maxWinRms < 0.0005) return samples;
+  if (maxWinRms < 0.0004) return samples;
 
-  const activeFloor = Math.max(0.003, maxWinRms * 0.18);
+  const activeFloor = Math.max(0.0015, maxWinRms * 0.18);
   let activeSumSq = 0;
   let activeCount = 0;
   for (const r of winRms) {
@@ -192,7 +207,7 @@ export function normalizeSpeechPcm(samples, sampleRate = 16000) {
   }
   const activeRms = activeCount > 0 ? Math.sqrt(activeSumSq / activeCount) : maxWinRms;
   const targetRms = 0.16;
-  const gain = Math.min(14, Math.max(0.5, targetRms / Math.max(activeRms, 0.004)));
+  const gain = Math.min(22, Math.max(0.5, targetRms / Math.max(activeRms, 0.0025)));
 
   const knee = 0.82;
   const headroom = 0.13; // soft ceiling ~0.95
@@ -214,10 +229,10 @@ export function normalizeSpeechPcm(samples, sampleRate = 16000) {
 export class SpeechSegments {
   constructor(sampleRate = 48000) {
     this.sampleRate = sampleRate;
-    this.noise = 0.0015;
+    this.noise = 0.0006;
     this.hpfState = { x: 0, y: 0 };
     this.lastRms = 0;
-    this.lastThreshold = 0.004;
+    this.lastThreshold = 0.0016;
     this.duckCandidate = false;
     this.reset();
   }
@@ -238,11 +253,11 @@ export class SpeechSegments {
   push(frame) {
     const filtered = highPassFrame(frame, this.hpfState, this.sampleRate);
     const { rms, zcr } = computeFrameStats(filtered);
-    const startThreshold = Math.min(0.020, Math.max(0.0035, this.noise * 2.7));
-    const sustainThreshold = Math.max(0.0022, startThreshold * 0.52);
+    const startThreshold = Math.min(0.020, Math.max(0.0016, this.noise * 2.6));
+    const sustainThreshold = Math.max(0.0009, startThreshold * 0.45);
     const voiced = this.speaking
-      ? (rms > sustainThreshold && zcr > 0.0015 && zcr < 0.65)
-      : (rms > startThreshold && zcr > 0.002 && zcr < 0.55);
+      ? (rms > sustainThreshold && zcr > 0.0015 && zcr < 0.68)
+      : (rms > startThreshold && zcr > 0.002 && zcr < 0.58);
 
     this.lastRms = rms;
     this.lastThreshold = startThreshold;
@@ -335,11 +350,13 @@ export class StudioEars {
     onHumFinished,
     onVocalStatus,
     onVocalFinished,
+    getMicMode,
     getMicFilter = () => false,
     getMicDeviceId = () => '',
     getBpm,
   }) {
     this.getMicFilter = getMicFilter;
+    this.getMicMode = getMicMode || (() => (this.getMicFilter() ? 'filtered' : 'direct'));
     this.getMicDeviceId = getMicDeviceId;
     this.onVoiceAudio = onVoiceAudio || (() => {});
     this.onLevel = onLevel || (() => {});
@@ -355,7 +372,9 @@ export class StudioEars {
     this.getBpm = getBpm || (() => 122);
 
     this.speechActive = false;
+    this.holdMode = false;
     this.activeDeviceLabel = '';
+    this.activeDeviceId = '';
     this.listener = null;
     this.commands = [];
     this.upload = null;
@@ -397,25 +416,16 @@ export class StudioEars {
     }
   }
 
-  async _openMicStream({ filtered, deviceId }) {
-    const baseConstraints = {
-      channelCount: 1,
-      echoCancellation: true,
-      // With suppression off, auto-gain can amplify room noise through
-      // the pauses between commands. Keep the two settings together.
-      noiseSuppression: filtered,
-      autoGainControl: filtered,
-    };
+  async _openMicStream({ mode, deviceId }) {
+    const audio = buildMicConstraints(mode, deviceId);
     if (deviceId) {
       try {
-        return await navigator.mediaDevices.getUserMedia({
-          audio: { ...baseConstraints, deviceId: { ideal: deviceId } },
-        });
+        return await navigator.mediaDevices.getUserMedia({ audio });
       } catch (err) {
         if (err?.name !== 'OverconstrainedError' && err?.name !== 'NotFoundError') throw err;
       }
     }
-    return navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+    return navigator.mediaDevices.getUserMedia({ audio: buildMicConstraints(mode, '') });
   }
 
   async toggleSpeech() {
@@ -426,13 +436,44 @@ export class StudioEars {
 
   async restartSpeech() {
     if (!this.listener) return;
+    const wasHold = Boolean(this.listener.holdMode);
     this.stopSpeech(true);
-    await this.startSpeech();
+    await this.startSpeech({ holdMode: wasHold });
+  }
+
+  // Convert an opening/active push-to-talk capture into continuous hands-free mode
+  // (used when the user taps Space briefly instead of holding it).
+  switchToHandsFree() {
+    const session = this.listener;
+    if (!session || !session.holdMode) return false;
+    session.holdMode = false;
+    this.holdMode = false;
+    if (session.manualFrames?.length) {
+      const rate = session.ctx?.sampleRate || 48000;
+      for (const frame of session.manualFrames) {
+        const ready = session.segments.push(frame);
+        if (ready) this.queueCommand(ready, rate);
+      }
+      session.manualFrames = [];
+    }
+    if (this.speechActive) {
+      this.onSpeaking(session.segments.speaking || session.segments.duckCandidate);
+      this.onSpeechStatus(true, 'Listening');
+    }
+    return true;
   }
 
   flushSpeech() {
     const session = this.listener;
-    if (!session || !session.segments.speaking) return false;
+    if (!session) return false;
+    if (session.holdMode) {
+      const frames = session.manualFrames.slice();
+      session.manualFrames = [];
+      if (!frames.length) return false;
+      this.queueCommand(frames, session.ctx?.sampleRate || 48000);
+      return true;
+    }
+    if (!session.segments.speaking) return false;
     const frames = session.segments.finish(false);
     this.onSpeaking(false);
     if (frames) {
@@ -442,17 +483,26 @@ export class StudioEars {
         threshold: session.segments.lastThreshold,
         speechMs: 0,
         deviceLabel: this.activeDeviceLabel,
+        holdMode: false,
       });
       return true;
     }
     return false;
   }
 
-  async startSpeech() {
+  async startSpeech({ holdMode = false } = {}) {
     if (this.listener) return;
     if (this.humActive) this.stopHum();
-    const session = { segments: new SpeechSegments(), zeroFrames: 0, deadNotified: false };
+    const session = {
+      segments: new SpeechSegments(),
+      holdMode: Boolean(holdMode),
+      manualFrames: [],
+      manualHpf: { x: 0, y: 0 },
+      zeroFrames: 0,
+      deadNotified: false,
+    };
     this.listener = session;
+    this.holdMode = session.holdMode;
     this.onSpeechStatus(false, 'Opening microphone…');
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') {
@@ -465,9 +515,9 @@ export class StudioEars {
       if (this.listener !== session) return;
       await ctx.audioWorklet.addModule(import.meta.url);
       if (this.listener !== session) return;
-      const filtered = this.getMicFilter();
+      const mode = this.getMicMode();
       const deviceId = this.getMicDeviceId();
-      const stream = await this._openMicStream({ filtered, deviceId });
+      const stream = await this._openMicStream({ mode, deviceId });
       if (this.listener !== session) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -475,6 +525,7 @@ export class StudioEars {
       session.stream = stream;
       const primaryTrack = stream.getAudioTracks()[0];
       this.activeDeviceLabel = primaryTrack?.label || '';
+      this.activeDeviceId = primaryTrack?.getSettings?.().deviceId || deviceId || '';
 
       const input = new AudioWorkletNode(ctx, 'helium-command-input', {
         numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
@@ -489,8 +540,30 @@ export class StudioEars {
       stream.getAudioTracks().forEach((track) => track.addEventListener('ended', fail, { once: true }));
       input.port.onmessage = ({ data }) => {
         if (this.listener !== session) return;
-        const frames = session.segments.push(data);
-        const rms = session.segments.lastRms;
+        let rms = 0;
+        let speaking = false;
+        let speechMs = 0;
+        if (session.holdMode) {
+          // Push-to-Talk: capture EVERY sample uninterrupted until release (no VAD chopping!)
+          const filtered = highPassFrame(data, session.manualHpf, ctx.sampleRate);
+          rms = computeFrameStats(filtered).rms;
+          session.manualFrames.push(data);
+          speaking = true;
+          speechMs = session.manualFrames.length * FRAME_MS;
+          if (speechMs >= MAX_MANUAL_MS) {
+            this.stopSpeech(true);
+            return;
+          }
+          this.onSpeaking(true);
+        } else {
+          const frames = session.segments.push(data);
+          rms = session.segments.lastRms;
+          speaking = session.segments.speaking;
+          speechMs = session.segments.speechMs;
+          if (frames) this.queueCommand(frames, ctx.sampleRate);
+          this.onSpeaking(session.segments.speaking || session.segments.duckCandidate);
+        }
+
         if (rms < 0.00001) {
           session.zeroFrames++;
           if (session.zeroFrames === 85 && !session.deadNotified) {
@@ -504,20 +577,22 @@ export class StudioEars {
             this.onDeadMic(false);
           }
         }
-        if (frames) this.queueCommand(frames, ctx.sampleRate);
-        this.onSpeaking(session.segments.speaking || session.segments.duckCandidate);
-        this.onLevel(session.segments.speaking, this.commands.length, {
+
+        this.onLevel(speaking, this.commands.length, {
           rms,
           threshold: session.segments.lastThreshold,
-          speechMs: session.segments.speechMs,
+          speechMs,
           deviceLabel: this.activeDeviceLabel,
+          holdMode: session.holdMode,
         });
       };
       session.source = ctx.createMediaStreamSource(stream);
       session.source.connect(input);
       this.speechActive = true;
+      this.holdMode = session.holdMode;
       this.onDeadMic(false);
-      this.onSpeechStatus(true, 'Listening');
+      if (session.holdMode) this.onSpeaking(true);
+      this.onSpeechStatus(true, session.holdMode ? 'Recording (hold Space)' : 'Listening');
     } catch (err) {
       if (this.listener !== session) return;
       this.stopSpeech(false);
@@ -534,6 +609,7 @@ export class StudioEars {
     const session = this.listener;
     this.listener = null;
     this.speechActive = false;
+    this.holdMode = false;
     this.onSpeaking(false);
     this.onDeadMic(false);
     if (!sendAudio) {
@@ -545,7 +621,9 @@ export class StudioEars {
     session.source?.disconnect();
     session.stream?.getTracks().forEach((track) => track.stop());
     session.ctx?.close().catch(() => {});
-    const frames = session.segments.finish(false);
+    const frames = session.holdMode
+      ? (session.manualFrames?.length ? session.manualFrames : null)
+      : session.segments.finish(false);
     if (sendAudio && frames) this.queueCommand(frames, session.ctx?.sampleRate || 48000);
     this.onSpeechStatus(false, 'Mic off');
   }

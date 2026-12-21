@@ -66,8 +66,12 @@ const micPopoverClose = document.getElementById('mic-popover-close');
 const micDeviceSelect = document.getElementById('mic-device');
 const micFilter = document.getElementById('mic-filter');
 try {
-  const saved = localStorage.getItem('helium.commandMic');
-  if (saved === 'natural' || saved === 'filtered') micFilter.value = saved;
+  const savedMode = localStorage.getItem('helium.commandMicMode');
+  if (savedMode === 'direct' || savedMode === 'natural' || savedMode === 'filtered') {
+    micFilter.value = savedMode;
+  } else {
+    micFilter.value = 'direct';
+  }
   const savedDevice = localStorage.getItem('helium.commandMicDevice');
   if (savedDevice) micDeviceSelect.dataset.savedDevice = savedDevice;
 } catch { /* Storage is optional in private browsing. */ }
@@ -88,9 +92,32 @@ const btnSendNow = document.getElementById('btn-send-now');
 const voiceHeard = document.getElementById('voice-heard');
 const voiceOutcome = document.getElementById('voice-outcome');
 const voiceLiveTools = document.getElementById('voice-live-tools');
+const btnVoiceMode = document.getElementById('btn-voice-mode');
+const btnVoiceDevice = document.getElementById('btn-voice-device');
 const btnVoiceCorrect = document.getElementById('btn-voice-correct');
 const btnVoiceUndo = document.getElementById('btn-voice-undo');
 const btnVoiceMicPick = document.getElementById('btn-voice-mic-pick');
+
+function shortenMicLabel(label) {
+  const raw = String(label || '').trim();
+  if (!raw) return 'Default mic';
+  // Strip verbose Linux/ALSA/Chromium prefixes like "Default - Alder Lake PCH-P High Definition Audio Controller "
+  let clean = raw
+    .replace(/^Default\s*-\s*/i, '')
+    .replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '')
+    .replace(/^.*High Definition Audio Controller\s+/i, '')
+    .replace(/\s+Analog Stereo$/i, '')
+    .replace(/\s+Mono$/i, '')
+    .trim();
+  if (clean.length > 26) clean = `${clean.slice(0, 25)}…`;
+  return clean || raw.slice(0, 26);
+}
+
+const MIC_MODE_PILL = {
+  direct: { text: '🎧 Direct', title: 'Headphones / Direct mode (WebRTC echo cancellation OFF — zero dropouts). Click to switch to Speakers mode.' },
+  natural: { text: '🔊 Speakers', title: 'Speakers mode (echo cancellation ON, noise suppression OFF). Click to switch to Noisy room filter.' },
+  filtered: { text: '🔇 Filtered', title: 'Noisy room mode (echo cancellation + noise suppression ON). Click to switch to Headphones Direct.' },
+};
 
 const TOOL_LABELS = {
   session_get_state: 'Checking session',
@@ -183,13 +210,16 @@ function formatIntentList(intent) {
 
 const voiceUi = {
   speaking: false,
+  holdMode: false,
+  speechMs: 0,
+  deviceLabel: '',
   pending: 0,
   uploading: false,
   transcribing: false,
   composing: false,
   deadMic: false,
   rms: 0,
-  threshold: 0.004,
+  threshold: 0.0016,
   heard: '',
   outcome: '',
   outcomeKind: '', // '' | 'applied' | 'warn' | 'error'
@@ -215,6 +245,7 @@ function scheduleVoiceIdleHide(delayMs = 10000) {
 
 function renderVoiceBar() {
   const active = ears.speechActive;
+  const hold = Boolean(active && (voiceUi.holdMode || ears.holdMode));
   const thinking = Boolean(voiceUi.composing || state?.agyStatus?.thinking);
   const busyTranscribing = Boolean(voiceUi.uploading || voiceUi.transcribing);
   const hasMessage = Boolean(voiceUi.heard || voiceUi.outcome || liveToolSteps.length);
@@ -230,6 +261,10 @@ function renderVoiceBar() {
   if (active && voiceUi.deadMic) {
     stateLabel = 'No mic signal';
     tone = 'warn';
+  } else if (hold) {
+    const secs = (voiceUi.speechMs / 1000).toFixed(1);
+    stateLabel = `Recording ${secs}s`;
+    tone = 'hearing';
   } else if (active && voiceUi.speaking) {
     stateLabel = 'Hearing you…';
     tone = 'hearing';
@@ -258,26 +293,27 @@ function renderVoiceBar() {
   if (tone) voiceBar.classList.add(tone);
   if (voiceActivity.textContent !== stateLabel) voiceActivity.textContent = stateLabel;
 
-  // Live VU meter when mic is open
+  // Live VU meter when mic is open (perceptually scaled so even quiet -30 dB mics visibly register)
   voiceMeter.hidden = !active;
   if (active) {
-    const pct = Math.min(100, Math.round(Math.pow(Math.max(0, voiceUi.rms) / 0.14, 0.55) * 100));
-    const thrPct = Math.min(90, Math.max(10, Math.round(Math.pow(Math.max(0.002, voiceUi.threshold) / 0.14, 0.55) * 100)));
+    const pct = Math.min(100, Math.round(Math.pow(Math.max(0, voiceUi.rms) / 0.10, 0.45) * 100));
+    const thrPct = Math.min(90, Math.max(8, Math.round(Math.pow(Math.max(0.001, voiceUi.threshold) / 0.10, 0.45) * 100)));
     voiceMeterFill.style.width = `${pct}%`;
     voiceMeterThreshold.style.left = `${thrPct}%`;
+    voiceMeterThreshold.hidden = hold;
   }
 
-  // Inline "Send now" while actively speaking so the user doesn't have to wait 1s
-  btnSendNow.hidden = !(active && voiceUi.speaking);
+  // Inline "Send now" while actively speaking in hands-free mode
+  btnSendNow.hidden = !(active && voiceUi.speaking && !hold);
 
   // Transcript / guidance text
-  let heardText = voiceUi.heard;
+  let heardText = hold ? 'Release Space when finished speaking' : voiceUi.heard;
   if (!heardText && active) {
     heardText = voiceUi.deadMic
-      ? 'Check your microphone input or system mute.'
+      ? 'Check your selected microphone or OS input mute.'
       : voiceUi.speaking
-        ? 'Speak naturally, then pause — or press Enter to send now'
-        : 'Speak a command, e.g. “Add a bass line” or “Switch to 909 drums”';
+        ? 'Keep speaking, pause ~1.2s — or press Enter to send now'
+        : 'Speak a command (or hold Space for uninterrupted Push-to-Talk)';
   }
   if (voiceHeard.textContent !== heardText) {
     voiceHeard.textContent = heardText;
@@ -285,7 +321,7 @@ function renderVoiceBar() {
   }
 
   // Outcome badge
-  const showOutcome = Boolean(voiceUi.outcome) && !busyTranscribing && !(active && voiceUi.speaking);
+  const showOutcome = Boolean(voiceUi.outcome) && !busyTranscribing && !hold && !(active && voiceUi.speaking);
   voiceOutcome.hidden = !showOutcome;
   if (showOutcome && voiceOutcome.textContent !== voiceUi.outcome) {
     voiceOutcome.textContent = voiceUi.outcome;
@@ -300,10 +336,27 @@ function renderVoiceBar() {
       .join('');
   }
 
+  // Live mode & active mic pills visible while listening so wrong mic / AEC mode is immediately obvious
+  const modeInfo = MIC_MODE_PILL[micFilter.value] || MIC_MODE_PILL.direct;
+  btnVoiceMode.hidden = !active;
+  if (active) {
+    if (btnVoiceMode.textContent !== modeInfo.text) btnVoiceMode.textContent = modeInfo.text;
+    btnVoiceMode.title = modeInfo.title;
+  }
+  const activeDev = voiceUi.deviceLabel || ears.activeDeviceLabel || '';
+  btnVoiceDevice.hidden = !active;
+  if (active) {
+    const label = `🎙 ${shortenMicLabel(activeDev)} ▾`;
+    if (btnVoiceDevice.textContent !== label) btnVoiceDevice.textContent = label;
+    btnVoiceDevice.title = activeDev
+      ? `Active microphone: ${activeDev} — click to switch`
+      : 'Click to choose your microphone';
+  }
+
   // Quick recovery / control buttons
-  btnVoiceCorrect.hidden = !voiceUi.lastTranscript || (active && voiceUi.speaking);
-  btnVoiceUndo.hidden = !(voiceUi.canUndo && state?.history?.canUndo) || busyTranscribing || thinking;
-  btnVoiceMicPick.hidden = !(voiceUi.showMicPick || voiceUi.deadMic);
+  btnVoiceCorrect.hidden = !voiceUi.lastTranscript || hold || (active && voiceUi.speaking);
+  btnVoiceUndo.hidden = !(voiceUi.canUndo && state?.history?.canUndo) || busyTranscribing || thinking || hold;
+  btnVoiceMicPick.hidden = active || !(voiceUi.showMicPick || voiceUi.deadMic);
 }
 
 function displayVoiceStatus(speaking, pending, meter = null) {
@@ -311,9 +364,14 @@ function displayVoiceStatus(speaking, pending, meter = null) {
   voiceUi.pending = Number(pending) || 0;
   if (meter) {
     voiceUi.rms = meter.rms || 0;
-    voiceUi.threshold = meter.threshold || 0.004;
+    voiceUi.threshold = meter.threshold || 0.0016;
+    voiceUi.speechMs = meter.speechMs || 0;
+    voiceUi.holdMode = Boolean(meter.holdMode);
+    if (meter.deviceLabel) voiceUi.deviceLabel = meter.deviceLabel;
   } else if (!ears.speechActive) {
     voiceUi.rms = 0;
+    voiceUi.holdMode = false;
+    voiceUi.speechMs = 0;
   }
   if (speaking && ears.speechActive) {
     clearTimeout(voiceUi.hideTimer);
@@ -1030,7 +1088,7 @@ function updateStatusPill() {
 // Dual-Path Ears (Talk Audio -> Local Fast STT / Gemini Helium Audio + Hum-to-MIDI)
 const ears = new StudioEars({
   onSpeaking: (speaking) => audio.setSpeechDucking(speaking),
-  getMicFilter: () => micFilter.value === 'filtered',
+  getMicMode: () => micFilter.value || 'direct',
   getMicDeviceId: () => micDeviceSelect.value || micDeviceSelect.dataset.savedDevice || '',
   getBpm: () => state?.bpm || 122,
   onUploadState: ({ active, queued }) => {
@@ -1076,22 +1134,39 @@ const ears = new StudioEars({
   onSpeechStatus: (active, label) => {
     syncMicControls();
     btnMic.classList.toggle('live', active);
-    btnMic.textContent = active ? '⏹ Stop · Space' : ears.listener ? 'Cancel · Space' : '🎙 Listen · Space';
+    const holding = Boolean(active && ears.holdMode);
+    btnMic.textContent = holding
+      ? '● Release Space'
+      : active
+        ? '⏹ Stop · Space'
+        : ears.listener
+          ? 'Cancel · Space'
+          : '🎙 Talk · Space';
     btnMic.setAttribute('aria-pressed', String(active));
     btnMic.title = active
-      ? 'Stop hands-free listening (Space). Enter sends now; Escape discards unfinished speech.'
-      : 'Start hands-free voice commands (Space or M)';
+      ? 'Stop listening (Space). Enter sends now; Escape discards unfinished speech.'
+      : 'Hold Space for Push-to-Talk (release to send) or tap Space for hands-free listening (M also toggles).';
     if (active) {
+      voiceUi.deviceLabel = ears.activeDeviceLabel || voiceUi.deviceLabel;
+      voiceUi.holdMode = Boolean(ears.holdMode);
       refreshMicDevices();
     } else if (!ears.commands.length && !voiceUi.uploading) {
       voiceUi.speaking = false;
+      voiceUi.holdMode = false;
+      voiceUi.speechMs = 0;
       voiceUi.deadMic = false;
       voiceUi.rms = 0;
       scheduleVoiceIdleHide(6000);
     }
     if (!active && label !== 'Mic off') interimCaption.textContent = label;
     if (active || label === 'Mic off') interimCaption.textContent = '';
-    displayVoiceStatus(false, ears.commands.length);
+    displayVoiceStatus(holding, ears.commands.length, active ? {
+      rms: voiceUi.rms,
+      threshold: voiceUi.threshold,
+      speechMs: voiceUi.speechMs,
+      deviceLabel: ears.activeDeviceLabel,
+      holdMode: ears.holdMode,
+    } : null);
     updateStatusPill();
   },
   onHumNote: (noteObj) => {
@@ -1224,16 +1299,33 @@ btnMicSettings.addEventListener('click', (e) => {
 });
 micPopoverClose.addEventListener('click', () => toggleMicPopover(false));
 document.addEventListener('click', (e) => {
-  if (!micPopover.classList.contains('hidden') && !e.target.closest('#mic-popover') && !e.target.closest('#btn-mic-settings') && !e.target.closest('#btn-voice-mic-pick')) {
+  if (!micPopover.classList.contains('hidden') && !e.target.closest('#mic-popover') && !e.target.closest('#btn-mic-settings') && !e.target.closest('#btn-voice-mic-pick') && !e.target.closest('#btn-voice-device')) {
     toggleMicPopover(false);
   }
 });
 
 micFilter.addEventListener('change', async () => {
-  try { localStorage.setItem('helium.commandMic', micFilter.value); } catch { /* Session only. */ }
+  try { localStorage.setItem('helium.commandMicMode', micFilter.value); } catch { /* Session only. */ }
+  renderVoiceBar();
   if (ears.listener) {
     await ears.restartSpeech();
   }
+});
+
+btnVoiceMode.addEventListener('click', async () => {
+  const order = ['direct', 'natural', 'filtered'];
+  const next = order[(order.indexOf(micFilter.value) + 1) % order.length];
+  micFilter.value = next;
+  try { localStorage.setItem('helium.commandMicMode', next); } catch { /* Session only. */ }
+  renderVoiceBar();
+  if (ears.listener) {
+    await ears.restartSpeech();
+  }
+});
+
+btnVoiceDevice.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleMicPopover(true);
 });
 
 micDeviceSelect.addEventListener('change', async () => {
@@ -1862,10 +1954,35 @@ setupForm.addEventListener('submit', async (e) => {
   }
 });
 
+// Smart Space gesture: hold >=380ms for uninterrupted Push-to-Talk (release to send),
+// or quick-tap <380ms to toggle hands-free continuous listening.
+let spaceHoldStart = 0;
+let spaceOwnedSession = false;
+
+window.addEventListener('keyup', (e) => {
+  if (!(e.code === 'Space' || e.key === ' ') || !spaceOwnedSession) return;
+  const heldMs = performance.now() - spaceHoldStart;
+  spaceOwnedSession = false;
+  if (!ears.listener) return;
+  if (heldMs >= 380) {
+    ears.stopSpeech(true);
+  } else {
+    ears.switchToHandsFree();
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (spaceOwnedSession && ears.listener?.holdMode) {
+    spaceOwnedSession = false;
+    ears.stopSpeech(true);
+  }
+});
+
 // Keyboard shortcuts (ignored while typing inside input or modals)
 window.addEventListener('keydown', async (e) => {
   if (e.isComposing) return;
   if (e.key === 'Escape') {
+    spaceOwnedSession = false;
     if (!micPopover.classList.contains('hidden')) {
       toggleMicPopover(false);
       return;
@@ -1916,8 +2033,25 @@ window.addEventListener('keydown', async (e) => {
   if (e.code === 'Space' || e.key === ' ') {
     e.preventDefault();
     if (e.repeat) return;
-    if (e.shiftKey) btnPlay.click();
-    else btnMic.click();
+    if (e.shiftKey) {
+      btnPlay.click();
+      return;
+    }
+    cancelVocalCountIn();
+    if (ears.listener) {
+      spaceOwnedSession = false;
+      ears.stopSpeech(true);
+      return;
+    }
+    if (ws?.readyState !== WebSocket.OPEN) {
+      interimCaption.textContent = 'Wait for the studio to reconnect before listening.';
+      return;
+    }
+    if (ears.humActive || ears.vocalActive) return;
+    spaceHoldStart = performance.now();
+    spaceOwnedSession = true;
+    ensureAudioUnlocked().catch((err) => { interimCaption.textContent = err.message; });
+    await ears.startSpeech({ holdMode: true });
   } else if (e.key === '?') {
     openHelpModal();
   } else if (e.key.toLowerCase() === 'f') {

@@ -974,6 +974,14 @@ body.projection-mode .mic-popover {
   background: rgba(52, 211, 153, 0.36);
 }
 
+.voice-action-btn.device-pill {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-color: rgba(0, 240, 255, 0.3);
+  color: #cbd5e1;
+}
+
 /* Help & Shortcuts Modal */
 .help-card {
   width: min(610px, 96vw);
