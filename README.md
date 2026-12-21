@@ -58,7 +58,7 @@ New studios open with **Afterhours Techno**, an eight-bar 128 BPM groove in E mi
 
 The background `agy` process cannot answer interactive permission prompts. Check its log for `soft-denying tool confirmation "McpTool"`. With a CLI that supports `--settings`, you can opt in to Helium's music tools for the studio process only.
 
-On a trusted host, add `"allowDawTools": true` to the existing JSON object in the project's local `.studio-config.json`, or create it with `{"allowDawTools":true}`. Restart the studio. This allows connected clients to direct the 19 named studio tools, including session edits, clearing tracks, loading presets and export. It leaves global CLI settings unchanged. The option defaults to off. To revoke access, set it to `false` and restart.
+On a trusted host, add `"allowDawTools": true` to the existing JSON object in the project's local `.studio-config.json`, or create it with `{"allowDawTools":true}`. Restart the studio. This allows connected clients to direct the 20 named studio tools, including session edits, clearing tracks, loading presets and export. It leaves global CLI settings unchanged. The option defaults to off. To revoke access, set it to `false` and restart.
 
 ### Local speech recognition
 

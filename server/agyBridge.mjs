@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline';
 const SESSION_TOOLS = [
   'session_get_state', 'compose_generate_harmony', 'compose_set_style',
   'compose_set_progression', 'compose_generate_bassline', 'compose_generate_arp',
-  'compose_generate_drums', 'compose_set_patch', 'transcribe_vocal_melody',
+  'compose_generate_drums', 'compose_clean_mix', 'compose_set_patch', 'transcribe_vocal_melody',
   'session_control', 'session_undo', 'session_redo', 'session_save_take',
   'session_restore_take', 'compose_create_section', 'compose_set_arrangement',
   'compose_switch_section', 'session_export', 'session_load_preset',

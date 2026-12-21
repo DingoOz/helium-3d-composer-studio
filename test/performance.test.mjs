@@ -2,7 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { StudioSession } from '../server/session.mjs';
 import { AgyBridge } from '../server/agyBridge.mjs';
-import { executeDawTool } from '../server/mcp.mjs';
+import { DAW_TOOLS, executeDawTool } from '../server/mcp.mjs';
 import { gridX, gridBeat, moveNote } from '../public/performance.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
 import { processVoice } from '../public/vocalFx.js';
@@ -34,6 +34,7 @@ it('balances all roles in one undo step without rewriting notes, instrument or v
   s.setPatch({ track: 'vocals', fx: { vocalMode: 'harmony' } });
   s.setPatch({ track: 'bass', muted: true });
   const before = structuredClone(s.state.tracks);
+  assert.ok(DAW_TOOLS.some(t => t.name === 'compose_clean_mix'));
   assert.ok(executeDawTool(s, 'compose_clean_mix', {}).ok);
   const { bass, harmony, vocals } = s.state.tracks;
   assert.equal(bass.muted, true);

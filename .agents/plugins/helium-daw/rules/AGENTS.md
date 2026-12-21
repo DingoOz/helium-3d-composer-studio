@@ -19,6 +19,8 @@ The user is speaking, humming, or singing into a studio microphone while a loopi
    - *"Wider voicings / jazzier chords / high disco strings on top"* → `compose_generate_harmony` or `compose_set_patch` with `voicing: "drop2" | "open" | "disco_strings" | "close"` (or richer chord extensions via `compose_set_progression`, e.g. `Dm11`, `Fmaj9`, `G13`, `E7#9`, `F/G`)
    - *"Make it disco-y / house / funk / synthwave / techno / ambient / lofi"* → `compose_set_style`
    - *"More swing / tighter groove / add a drum fill at bar 4"* → `compose_set_style`, `compose_generate_drums`, or `session_control` (`swing`, `humanize`, `drumFill`)
+   - *"Clean up the mix / make the mix less flat"* → `compose_clean_mix` to balance existing parts in one undo step.
+   - *"Tune the vocals / add vocal harmony / vocode the take"* → `compose_set_patch` on the recorded `vocals` track with `fx.vocalMode` set to `tune`, `harmony`, `vocoder` or `dry`.
    - *"More sidechain pumping / warmer bass / switch to 909 drums / adjust vocal reverb"* → `compose_set_patch` (`fx.sidechain`, `fx.eqLow`/`eqMid`/`eqHigh`, `fx.reverb`, `fx.delay`, `drumKit: "707" | "909" | "acoustic_disco"`)
    - *"D minor 7, 2 bars, into F major 7, into G"* → `compose_set_progression` with `chords: [{"chord":"Dm7","bars":2},{"chord":"Fmaj7","bars":1},{"chord":"G","bars":1}]`
    - *"Change it to more like an organ sound / FM Rhodes / Juno pad / slap bass / mute drums"* → `compose_set_patch`

@@ -128,6 +128,7 @@ const TOOL_LABELS = {
   compose_generate_bassline: 'Bass line',
   compose_generate_arp: 'Arpeggiator',
   compose_generate_drums: 'Drums',
+  compose_clean_mix: 'Clean mix',
   compose_set_patch: 'Sound / mix',
   transcribe_vocal_melody: 'Melody',
   session_control: 'Session control',

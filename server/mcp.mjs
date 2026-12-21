@@ -186,6 +186,11 @@ export const DAW_TOOLS = [
     },
   },
   {
+    name: 'compose_clean_mix',
+    description: 'Balance all current tracks by role in one undo step. Adjust levels, EQ, pan, width, sends and kick ducking without changing notes or instruments.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'compose_set_patch',
     description:
       'Change the instrument patch, volume, mute/solo state, drum kit, or synth/FX settings (filterCutoff, resonance, reverb, delay, chorus, drive, sidechain, eqLow, eqMid, eqHigh, attack, release) of any track including vocals.',
