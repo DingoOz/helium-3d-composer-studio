@@ -69,10 +69,12 @@ const micPopover = document.getElementById('mic-popover');
 const micPopoverClose = document.getElementById('mic-popover-close');
 const micDeviceSelect = document.getElementById('mic-device');
 const micFilter = document.getElementById('mic-filter');
+let micModeChosen = false;
 try {
   const savedMode = localStorage.getItem('helium.commandMicMode');
   if (savedMode === 'direct' || savedMode === 'natural' || savedMode === 'filtered') {
     micFilter.value = savedMode;
+    micModeChosen = true;
   } else {
     micFilter.value = 'direct';
   }
@@ -727,6 +729,11 @@ function connectWs() {
     }
 
     if (msg.type === 'state') {
+      // Apply the studio default once, without replacing a browser preference
+      // or switching an active mic when the socket reconnects.
+      if (!state && !micModeChosen && Object.hasOwn(MIC_MODE_PILL, msg.defaultMicMode)) {
+        micFilter.value = msg.defaultMicMode;
+      }
       if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
       audio.updateState(state);
@@ -1350,6 +1357,7 @@ document.addEventListener('click', (e) => {
 });
 
 micFilter.addEventListener('change', async () => {
+  micModeChosen = true;
   try { localStorage.setItem('helium.commandMicMode', micFilter.value); } catch { /* Session only. */ }
   renderVoiceBar();
   if (ears.listener) {
@@ -1361,6 +1369,7 @@ btnVoiceMode.addEventListener('click', async () => {
   const order = ['direct', 'natural', 'filtered'];
   const next = order[(order.indexOf(micFilter.value) + 1) % order.length];
   micFilter.value = next;
+  micModeChosen = true;
   try { localStorage.setItem('helium.commandMicMode', next); } catch { /* Session only. */ }
   renderVoiceBar();
   if (ears.listener) {

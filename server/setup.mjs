@@ -15,6 +15,7 @@ export function getConfigPath(rootDir) {
 }
 
 const ALLOWED_STT_MODES = new Set(['auto', 'local', 'native']);
+const MIC_MODES = new Set(['direct', 'natural', 'filtered']);
 
 export function loadLocalConfig(rootDir) {
   const cfgPath = getConfigPath(rootDir);
@@ -30,6 +31,7 @@ export function loadLocalConfig(rootDir) {
       chatterFilter: typeof parsed.chatterFilter === 'boolean' ? parsed.chatterFilter : true,
       allowDawTools: parsed.allowDawTools === true,
       quickVoice: parsed.quickVoice === true,
+      defaultMicMode: MIC_MODES.has(parsed.defaultMicMode) ? parsed.defaultMicMode : undefined,
     };
   } catch {
     return {
@@ -58,6 +60,7 @@ export function saveLocalConfig(rootDir, patch) {
     // Only the host operator can opt in. Never accept grants from a setup request.
     allowDawTools: current.allowDawTools,
     ...(current.quickVoice ? { quickVoice: true } : {}),
+    ...(current.defaultMicMode ? { defaultMicMode: current.defaultMicMode } : {}),
   };
   fs.writeFileSync(getConfigPath(rootDir), JSON.stringify(next, null, 2) + '\n', 'utf8');
   return next;
