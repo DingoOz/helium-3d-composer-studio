@@ -411,7 +411,7 @@ session.on('agy_step', (step) => broadcast({ type: 'agy_step', data: step }));
 session.on('export_request', (reqInfo) => broadcast({ type: 'export_request', data: reqInfo }));
 
 wss.on('connection', (ws) => {
-  ws.send(JSON.stringify({ type: 'state', data: session.getSnapshot() }));
+  ws.send(JSON.stringify({ type: 'state', data: session.getSnapshot(), defaultMicMode: localCfg.defaultMicMode }));
 
   ws.on('message', async (raw) => {
     let msg;

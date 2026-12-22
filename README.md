@@ -62,6 +62,8 @@ On a trusted host, add `"allowDawTools": true` to the existing JSON object in th
 
 ### Local speech recognition
 
+For a studio with open speakers, add `"defaultMicMode": "natural"` to the host's local `.studio-config.json` and restart Helium. This enables echo cancellation for browsers without a saved mic mode. Use `filtered` for noise suppression and automatic gain as well, or `direct` for headphones (the default). Each browser still chooses its own input device and can override the mode in Microphone Settings.
+
 For short music commands, whisper.cpp gets a studio vocabulary hint. To choose a higher accuracy English model, set `whisperModel` to the absolute path of an installed model in the host's gitignored `.studio-config.json` and restart Helium. `HELIUM_WHISPER_MODEL` takes precedence. Larger models may need more time and memory. The setup status API reports the detected model filename.
 
 Set `"whisperCpuOnly": true` in the same file for CPU inference with six threads. Choose **Local Fast STT Only** to keep mic audio local when the recognizer fails. Auto mode can fall back to native audio. Recognized text is still sent to the composer.

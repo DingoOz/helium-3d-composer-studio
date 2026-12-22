@@ -577,6 +577,19 @@ describe('Session-scoped studio permissions', () => {
     assert.deepEqual(settings, { permissions: { allow } });
   });
 
+  it('preserves a valid host microphone default across settings changes', (t) => {
+    let file = '{}';
+    t.mock.method(fs, 'readFileSync', () => file);
+    t.mock.method(fs, 'writeFileSync', (_path, data) => { file = data; });
+    for (const mode of [undefined, 'bad-mode', false, 'direct', 'natural', 'filtered']) {
+      file = JSON.stringify({ defaultMicMode: mode });
+      const expected = ['direct', 'natural', 'filtered'].includes(mode) ? mode : undefined;
+      assert.equal(loadLocalConfig('.').defaultMicMode, expected);
+      saveLocalConfig('.', { model: 'gemini-helium-low', defaultMicMode: 'filtered' });
+      assert.equal(JSON.parse(file).defaultMicMode, expected);
+    }
+  });
+
   it('preserves the host preference across setup requests without accepting a grant', (t) => {
     let file = '{}';
     t.mock.method(fs, 'readFileSync', () => file);
