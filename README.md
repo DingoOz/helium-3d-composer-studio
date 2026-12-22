@@ -65,6 +65,12 @@ The background `agy` process cannot answer interactive permission prompts. Check
 
 On a trusted host, add `"allowDawTools": true` to the existing JSON object in the project's local `.studio-config.json`, or create it with `{"allowDawTools":true}`. Restart the studio. This allows connected clients to direct the 20 named studio tools, including session edits, clearing tracks, loading presets and export. It leaves global CLI settings unchanged. The option defaults to off. To revoke access, set it to `false` and restart.
 
+### Faster replies from `agy`
+
+By default, each request makes an MCP tool call and then waits for a written reply. To shorten that, add `"fastPath": true` to the host's local `.studio-config.json` and restart. A second `agy` process then answers with one-line commands, and the studio applies each one as soon as its line arrives. Requests that need something else, such as editing single notes, still go through MCP, and so do native audio clips and hummed melodies.
+
+These commands run inside the studio, so they do not need `allowDawTools`. Turning on `fastPath` is what lets the model change the session. Setup cannot turn it on, and it does not apply to Ollama.
+
 ### Local speech recognition
 
 For a studio with open speakers, add `"defaultMicMode": "natural"` to the host's local `.studio-config.json` and restart Helium. This enables echo cancellation for browsers without a saved mic mode. Use `filtered` for noise suppression and automatic gain as well, or `direct` for headphones (the default). Each browser still chooses its own input device and can override the mode in Microphone Settings.

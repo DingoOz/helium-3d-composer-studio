@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { Director } from './director.mjs';
 
 const OLLAMA_BRIDGE = fileURLToPath(new URL('./ollamaBridge.mjs', import.meta.url));
 
@@ -137,13 +138,15 @@ export function isCasualChatter(transcript) {
 }
 
 export class AgyBridge {
-  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy', chatterFilter = true, allowDawTools = false, ollama = null } = {}) {
+  constructor(session, { cwd, model = 'gemini-helium-low', agyBin = 'agy', chatterFilter = true, allowDawTools = false, fastPath = false, ollama = null } = {}) {
     this.session = session;
     this.cwd = cwd;
     this.agyBin = agyBin || 'agy';
     this.model = ALLOWED_MODELS.has(model) ? model : 'gemini-helium-low';
     this.chatterFilter = chatterFilter !== false;
     this.allowDawTools = allowDawTools === true;
+    this.fastPath = fastPath === true;
+    this.director = null;
     this.ollama = ollama; // { url, model, language } runs on Ollama instead of agy
     this.proc = null;
     this.queue = [];
@@ -188,6 +191,10 @@ export class AgyBridge {
 
   start() {
     if (this.proc) return;
+    if (this.fastPath && !this.ollama && !this.director) {
+      this.director = new Director(this.session, { command: this.agyBin, model: this.model });
+      this.director.start();
+    }
     this.starting = true;
     this.readyPromise = new Promise((resolve) => {
       this.resolveReady = resolve;
@@ -266,6 +273,8 @@ export class AgyBridge {
   }
 
   stop(lastError = null) {
+    this.director?.close();
+    this.director = null;
     const proc = this.proc;
     this._disconnect(lastError);
     if (proc) {
@@ -568,6 +577,17 @@ export class AgyBridge {
       }
     }
 
+    // Requests already waiting for the MCP session keep their turn.
+    if (!humNotes && this.director && !this.inFlight && !this.queue.length) {
+      return this.director.ask(transcript, streamEntry.id).catch((err) => {
+        console.warn(`[director] ${err.message}. Using MCP.`);
+        return this._askWithTools(transcript, null, streamEntry);
+      });
+    }
+    return this._askWithTools(transcript, humNotes, streamEntry);
+  }
+
+  _askWithTools(transcript, humNotes, streamEntry) {
     if (!this.proc) this.start();
 
     const content = humNotes
