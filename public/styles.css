@@ -1913,7 +1913,6 @@ input[type='file'].hidden {
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.11);
-  border-left: 3px solid var(--tut-a, var(--cyan));
   color: var(--text);
   cursor: pointer;
   display: flex;
@@ -1922,7 +1921,8 @@ input[type='file'].hidden {
   transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
 }
 
-.tut-song-card:hover {
+.tut-song-card:hover,
+.tut-song-card:focus-visible {
   background: rgba(255, 255, 255, 0.08);
   border-color: var(--tut-a, var(--cyan));
   transform: translateY(-1px);
@@ -1940,7 +1940,6 @@ input[type='file'].hidden {
   border-radius: 50%;
   flex-shrink: 0;
   background: linear-gradient(135deg, var(--tut-a), var(--tut-b));
-  box-shadow: 0 0 10px var(--tut-a);
 }
 
 .tut-song-title {
@@ -1952,7 +1951,7 @@ input[type='file'].hidden {
 
 .tut-song-badge {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border);
@@ -1969,7 +1968,7 @@ input[type='file'].hidden {
 
 .tut-song-meta {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--tut-a, var(--cyan));
 }
 
@@ -2001,7 +2000,7 @@ input[type='file'].hidden {
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .tut-progress-bar {
@@ -2033,7 +2032,7 @@ input[type='file'].hidden {
   background: rgba(255, 255, 255, 0.05);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: all 0.14s ease;
 }
@@ -2054,7 +2053,6 @@ input[type='file'].hidden {
   background: rgba(0, 240, 255, 0.22);
   color: #ffffff;
   font-weight: 700;
-  box-shadow: 0 0 10px rgba(0, 240, 255, 0.35);
 }
 
 .tut-step-card {
@@ -2069,7 +2067,7 @@ input[type='file'].hidden {
 
 .tut-step-kicker {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   color: var(--gold);
 }
@@ -2092,7 +2090,7 @@ input[type='file'].hidden {
 
 .tut-prompt-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--cyan);
 }
 
