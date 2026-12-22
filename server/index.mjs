@@ -66,6 +66,7 @@ const agyBridge = new AgyBridge(session, {
   model: DEFAULT_MODEL,
   chatterFilter: localCfg.chatterFilter !== false,
   allowDawTools: localCfg.allowDawTools,
+  fastPath: localCfg.fastPath,
 });
 
 // Starts the composer chosen in Setup. Returns after it is ready, failed, or 8 seconds.
@@ -468,7 +469,7 @@ wss.on('connection', (ws) => {
           : null;
         const permissionHint = Boolean(
           mayLackToolAccess() &&
-          !res.filtered &&
+          !res.filtered && !res.direct &&
           entry &&
           !entry.intent,
         );

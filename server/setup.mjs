@@ -38,6 +38,7 @@ export function loadLocalConfig(rootDir) {
       chatterFilter: typeof parsed.chatterFilter === 'boolean' ? parsed.chatterFilter : true,
       allowDawTools: parsed.allowDawTools === true,
       quickVoice: parsed.quickVoice === true,
+      fastPath: parsed.fastPath === true,
       defaultMicMode: MIC_MODES.has(parsed.defaultMicMode) ? parsed.defaultMicMode : undefined,
     };
   } catch {
@@ -54,6 +55,7 @@ export function loadLocalConfig(rootDir) {
       chatterFilter: true,
       allowDawTools: false,
       quickVoice: false,
+      fastPath: false,
     };
   }
 }
@@ -75,6 +77,7 @@ export function saveLocalConfig(rootDir, patch) {
     // Only the host operator can opt in. Never accept grants from a setup request.
     allowDawTools: current.allowDawTools,
     ...(current.quickVoice ? { quickVoice: true } : {}),
+    ...(current.fastPath ? { fastPath: true } : {}),
     ...(current.defaultMicMode ? { defaultMicMode: current.defaultMicMode } : {}),
   };
   fs.writeFileSync(getConfigPath(rootDir), JSON.stringify(next, null, 2) + '\n', 'utf8');
