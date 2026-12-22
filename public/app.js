@@ -506,6 +506,11 @@ const setupCloseBtn = document.getElementById('setup-close-btn');
 const setupSkipBtn = document.getElementById('setup-skip-btn');
 const setupForm = document.getElementById('setup-form');
 const setupAgyBinInput = document.getElementById('setup-agy-bin');
+const setupComposerSelect = document.getElementById('setup-composer');
+const setupLanguageSelect = document.getElementById('setup-language');
+const setupOllamaUrlInput = document.getElementById('setup-ollama-url');
+const setupOllamaFindBtn = document.getElementById('setup-ollama-find');
+const setupOllamaModelSelect = document.getElementById('setup-ollama-model');
 const setupModelSelect = document.getElementById('setup-model');
 const setupSttModeSelect = document.getElementById('setup-stt-mode');
 const setupChatterCheckbox = document.getElementById('setup-chatter-filter');
@@ -1120,20 +1125,22 @@ function updateStatusPill() {
     const stepText =
       liveToolSteps.length > 0
         ? liveToolSteps.map((t) => `Updating ${formatToolStepLabel(t)}…`).join(' → ')
-        : `Helium (${agy.model || 'gemini-helium-low'}) composing…`;
+        : `Helium (${agy.ollamaModel || agy.model || 'gemini-helium-low'}) composing…`;
     statusText.textContent = stepText;
   } else if (agy.connected) {
     statusDot.classList.add('connected');
     const micLabel = ears.speechActive
       ? (voiceUi.speaking ? ' · 🟢 Hearing you' : ' · 🎙 Listening')
       : '';
-    statusText.textContent = `Helium · ${agy.model || 'gemini-helium-low'} ready${micLabel}`;
+    statusText.textContent = `Helium · ${agy.ollamaModel || agy.model || 'gemini-helium-low'} ready${micLabel}`;
   } else if (performanceStudio.enabled) {
     statusText.textContent = 'Perform · Quick controls ready · Connect agy for open-ended prompts';
   } else if (agy.lastError) {
     statusText.textContent = `agy: ${agy.lastError}`;
   } else {
-    statusText.textContent = `Starting unmodified agy (${agy.model || 'gemini-helium-low'})…`;
+    statusText.textContent = agy.ollamaModel
+      ? `Starting ${agy.ollamaModel}…`
+      : `Starting unmodified agy (${agy.model || 'gemini-helium-low'})…`;
   }
 }
 
@@ -1867,19 +1874,102 @@ modelSelect.addEventListener('change', () => {
   sendWs({ type: 'set_model', model: modelSelect.value });
 });
 
-// === Initial Setup / Link Local agy CLI ===
-function renderSetupStatus(info) {
-  chkAgyDot.className = `chk-dot ${info.agyFound ? 'ok' : 'err'}`;
-  chkAgyDetail.textContent = info.agyFound
-    ? `Found (${info.agySource}): ${info.agyPath}`
-    : 'Not found on PATH or standard install locations';
+// === Initial Setup / Connect agy or Ollama ===
+function showComposerFields() {
+  const composer = setupComposerSelect.value;
+  for (const el of setupModal.querySelectorAll('[data-composer]')) {
+    el.classList.toggle('hidden', el.dataset.composer !== composer);
+  }
+  // Ollama models cannot listen to audio.
+  const nativeAudio = setupSttModeSelect.querySelector('option[value="native"]');
+  nativeAudio.disabled = composer === 'ollama';
+  if (composer === 'ollama' && setupSttModeSelect.value === 'native') setupSttModeSelect.value = 'auto';
+}
+
+function fillOllamaModels(models, selected) {
+  const placeholder = new Option(models.length ? 'Choose a model…' : 'Press Find Models first', '');
+  const options = models.map((name) =>
+    new Option(/[:-]cloud$/.test(name) ? `${name} (runs on Ollama's cloud)` : name, name));
+  setupOllamaModelSelect.replaceChildren(placeholder, ...options);
+  setupOllamaModelSelect.value = models.includes(selected) ? selected : '';
+}
+
+function showSetupError(message) {
+  setupErrorBox.textContent = message;
+  setupErrorBox.classList.toggle('hidden', !message);
+}
+
+async function findOllamaModels() {
+  setupOllamaFindBtn.disabled = true;
+  setupOllamaFindBtn.textContent = 'Searching…';
+  try {
+    const found = await fetch('/api/setup/ollama-models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: setupOllamaUrlInput.value }),
+    }).then((r) => r.json());
+    if (found.url) setupOllamaUrlInput.value = found.url;
+    fillOllamaModels(found.models || [], setupOllamaModelSelect.value);
+    // Still connected only if this is the server the studio is already using.
+    const current = setupInfo?.composer === 'ollama' && setupInfo.ollamaUrl === found.url;
+    renderComposerChecks({
+      ...setupInfo,
+      composer: 'ollama',
+      ollamaUrl: found.url || setupOllamaUrlInput.value,
+      ollamaModels: found.models || [],
+      ollamaFound: found.ok,
+      agyConnected: Boolean(current && setupInfo.agyConnected),
+      agyStarting: false,
+    });
+    showSetupError(found.error || '');
+  } catch (err) {
+    showSetupError(`Request failed: ${err.message}`);
+  } finally {
+    setupOllamaFindBtn.disabled = false;
+    setupOllamaFindBtn.textContent = 'Find Models';
+  }
+}
+
+// The two status rows about whichever composer is selected.
+function renderComposerChecks(info) {
+  const onOllama = info.composer === 'ollama';
+  document.getElementById('chk-agy-title').textContent = onOllama ? 'Ollama Server' : 'Local agy Binary';
+  document.getElementById('chk-conn-title').textContent = onOllama ? 'Ollama Model' : 'agy Session & Auth (Gemini Helium)';
+  chkAgyDot.className = `chk-dot ${(onOllama ? info.ollamaFound : info.agyFound) ? 'ok' : 'err'}`;
+  if (onOllama) {
+    chkAgyDetail.textContent = info.ollamaFound
+      ? `Reachable: ${info.ollamaUrl} (${info.ollamaModels.length} usable models)`
+      : `Not reachable: ${info.ollamaUrl}`;
+  } else {
+    chkAgyDetail.textContent = info.agyFound
+      ? `Found (${info.agySource}): ${info.agyPath}`
+      : 'Not found on PATH or standard install locations';
+  }
 
   chkConnDot.className = `chk-dot ${info.agyConnected ? 'ok' : info.agyStarting ? 'warn' : 'err'}`;
   chkConnDetail.textContent = info.agyConnected
-    ? `Connected (${info.model}) · MCP ${info.mcpUrl}`
+    ? `Connected (${onOllama ? info.ollamaModel : info.model}) · MCP ${info.mcpUrl}`
     : info.agyStarting
-      ? 'Starting local agy session…'
-      : 'Not connected — sign in with `agy login` and click Test & Connect';
+      ? onOllama ? 'Starting…' : 'Starting local agy session…'
+      : onOllama
+        ? 'Not connected — choose a model and click Test & Connect'
+        : 'Not connected — sign in with `agy login` and click Test & Connect';
+}
+
+let setupInfo = null;
+function renderSetupStatus(info) {
+  setupInfo = info;
+  const onOllama = info.composer === 'ollama';
+  setupComposerSelect.value = info.composer || 'agy';
+  if (document.activeElement !== setupOllamaUrlInput) setupOllamaUrlInput.value = info.ollamaUrl || '';
+  fillOllamaModels(info.ollamaModels || [], info.ollamaModel);
+  // Keep a language that was set by hand in .studio-config.json.
+  if (info.language && ![...setupLanguageSelect.options].some((o) => o.value === info.language)) {
+    setupLanguageSelect.add(new Option(info.language, info.language));
+  }
+  setupLanguageSelect.value = info.language || 'en';
+
+  renderComposerChecks(info);
 
   chkFfmpegDot.className = `chk-dot ${info.ffmpegFound ? 'ok' : 'warn'}`;
   chkFfmpegDetail.textContent = info.ffmpegFound
@@ -1888,9 +1978,15 @@ function renderSetupStatus(info) {
 
   chkSttDot.className = `chk-dot ${info.sttFound ? 'ok' : 'warn'}`;
   const sttMeta = [info.sttBackend, info.sttEngine, info.sttModel].filter(Boolean).join(' · ');
+  const englishOnly = info.language !== 'en' && /\.en\b/.test(info.sttModel || '');
+  if (englishOnly) chkSttDot.className = 'chk-dot warn';
   chkSttDetail.textContent = info.sttFound
-    ? `Detected (${sttMeta}): ${info.sttPath}`
-    : 'Not installed — seamlessly using Native Gemini Helium Audio listening';
+    ? englishOnly
+      ? `${info.sttModel} only understands English. Install a multilingual Whisper model for your language.`
+      : `Detected (${sttMeta}): ${info.sttPath}`
+    : onOllama
+      ? 'Not installed — voice commands need it with Ollama. Typing works without it.'
+      : 'Not installed — seamlessly using Native Gemini Helium Audio listening';
 
   if (chkToolsDot && chkToolsDetail) {
     chkToolsDot.className = `chk-dot ${info.allowDawTools ? 'ok' : 'warn'}`;
@@ -1906,12 +2002,8 @@ function renderSetupStatus(info) {
     setupChatterCheckbox.checked = info.chatterFilter;
   }
 
-  if (info.agyError && !info.agyConnected) {
-    setupErrorBox.textContent = info.agyError;
-    setupErrorBox.classList.remove('hidden');
-  } else {
-    setupErrorBox.classList.add('hidden');
-  }
+  showComposerFields();
+  showSetupError(info.agyConnected ? '' : info.agyError || '');
 
   if (document.activeElement !== setupAgyBinInput) {
     setupAgyBinInput.value = info.configuredAgyBin || '';
@@ -1975,8 +2067,23 @@ helpModal?.addEventListener('click', (e) => {
   if (e.target === helpModal) closeHelpModal();
 });
 
+setupComposerSelect.addEventListener('change', () => {
+  showComposerFields();
+  showSetupError('');
+  if (setupComposerSelect.value === 'ollama') findOllamaModels();
+  else renderComposerChecks({ ...setupInfo, composer: 'agy', agyConnected: setupInfo?.composer === 'agy' && setupInfo.agyConnected });
+});
+setupOllamaFindBtn.addEventListener('click', findOllamaModels);
+// Models differ between servers, so a new address needs a new list.
+setupOllamaUrlInput.addEventListener('change', findOllamaModels);
+
 setupForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (setupComposerSelect.value === 'ollama' && !setupOllamaModelSelect.value) {
+    if (setupOllamaModelSelect.options.length < 2) await findOllamaModels();
+    if (setupErrorBox.classList.contains('hidden')) showSetupError('Choose an Ollama model first.');
+    return;
+  }
   setupConnectBtn.disabled = true;
   setupConnectBtn.textContent = 'Connecting…';
   setupErrorBox.classList.add('hidden');
@@ -1986,6 +2093,10 @@ setupForm.addEventListener('submit', async (e) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        composer: setupComposerSelect.value,
+        language: setupLanguageSelect.value,
+        ollamaUrl: setupOllamaUrlInput.value,
+        ollamaModel: setupOllamaModelSelect.value,
         agyBin: setupAgyBinInput.value.trim(),
         model: setupModelSelect.value,
         sttMode: setupSttModeSelect?.value || 'auto',
@@ -2007,7 +2118,7 @@ setupForm.addEventListener('submit', async (e) => {
     setupErrorBox.classList.remove('hidden');
   } finally {
     setupConnectBtn.disabled = false;
-    setupConnectBtn.textContent = 'Test & Connect agy';
+    setupConnectBtn.textContent = 'Test & Connect';
   }
 });
 

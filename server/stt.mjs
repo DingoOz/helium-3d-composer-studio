@@ -13,9 +13,15 @@ const execFileAsync = promisify(execFile);
 export const STUDIO_STT_PROMPT =
   'Music studio commands: set the beats per minute, BPM, tempo, faster, slower, add a bassline, bass line, chords, drum beat, drums, disco, house, funk, techno, hip hop, synthwave, ambient, lofi, organ, piano, rhodes, strings, pad, arp, arpeggiator, lead synth, first bar, second bar, third bar, fourth bar, play, pause, stop, mute, unmute, solo, undo, redo, clear, save take, only bass, only drums, drop the bass, drop the kick, Dm7, Fmaj7, G.';
 
+// Other languages need their own vocabulary hint: an English one pulls the text towards English.
+const STT_PROMPTS = {
+  en: STUDIO_STT_PROMPT,
+  tr: 'Müzik stüdyosu komutları: bas hattı ekle, akorları La minör yap, davul, swing, tempo 110 BPM, lo-fi, techno, funk, arpej, reverb, org, piyano, geri al, sustur, tüneli yavaşlat.',
+};
+
 // Known Whisper / caption-training hallucinations produced on pure silence or breath noise.
 const HALLUCINATION_ONLY_RE =
-  /^(?:(?:thanks?|thank\s+you)\s+for\s+(?:watching|listening)|please\s+subscribe|like\s+and\s+subscribe|subscribe\s+to\s+(?:my|our|the)\s+channel|subtitles?\s+by\b.*|captioned\s+by\b.*|transcribed\s+by\b.*|www\.amara\.org|amara\.org|mbc\s+news)[.!?,\s]*$/i;
+  /^(?:(?:thanks?|thank\s+you)\s+for\s+(?:watching|listening)|please\s+subscribe|like\s+and\s+subscribe|subscribe\s+to\s+(?:my|our|the)\s+channel|subtitles?\s+by\b.*|captioned\s+by\b.*|transcribed\s+by\b.*|www\.amara\.org|amara\.org|mbc\s+news|altyazı.*|[iİ]zlediğiniz\s+için\s+teşekkür.*|abone\s+ol.*)[.!?,\s]*$/iu;
 
 function isExecutable(filePath) {
   try {
@@ -166,23 +172,23 @@ function findWhisperModelInDir(dir) {
   }
 }
 
-export function buildVoxtypeArgs(wavPath, info = {}, { engineOverride = process.env.HELIUM_VOXTYPE_ENGINE, threads } = {}) {
+export function buildVoxtypeArgs(wavPath, info = {}, { engineOverride = process.env.HELIUM_VOXTYPE_ENGINE, threads, language = 'en' } = {}) {
   const cpuCount = Math.max(2, Math.min(8, Number(threads) || os.cpus()?.length || 4));
   const engine = String(engineOverride || '').trim().toLowerCase();
   if (engine === 'whisper' || (!engine && info?.whisperModel)) {
     return [
       '--threads', String(cpuCount),
-      '--language', 'en',
-      '--initial-prompt', STUDIO_STT_PROMPT,
+      '--language', language,
+      ...(STT_PROMPTS[language] ? ['--initial-prompt', STT_PROMPTS[language]] : []),
       'transcribe',
       '--engine', 'whisper',
       wavPath,
     ];
   }
   if (engine) {
-    return ['--threads', String(cpuCount), '--language', 'en', 'transcribe', '--engine', engine, wavPath];
+    return ['--threads', String(cpuCount), '--language', language, 'transcribe', '--engine', engine, wavPath];
   }
-  return ['--language', 'en', 'transcribe', wavPath];
+  return ['--language', language, 'transcribe', wavPath];
 }
 
 export function cleanTranscriptOutput(rawText) {
@@ -204,7 +210,7 @@ export function defaultSttTimeoutMs(backend, cpuOnly) {
   return backend === 'whisper.cpp' && cpuOnly ? 25000 : 12000;
 }
 
-export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs, cpuOnly = false } = {}) {
+export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs, cpuOnly = false, language = 'en' } = {}) {
   const info = sttInfo || (await detectLocalStt());
   if (!info.found) {
     return { ok: false, reason: 'no_local_stt', text: '', backend: 'none', durationMs: 0 };
@@ -218,10 +224,10 @@ export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs,
       const res = await execFileAsync(
         info.path,
         [
-          '-m', info.modelPath, '-f', wavPath, '--no-timestamps', '-l', 'en',
+          '-m', info.modelPath, '-f', wavPath, '--no-timestamps', '-l', language,
           '--beam-size', '3',
           ...(cpuOnly ? ['--no-gpu', '--threads', '6'] : []),
-          '--prompt', STUDIO_STT_PROMPT,
+          ...(STT_PROMPTS[language] ? ['--prompt', STT_PROMPTS[language]] : []),
         ],
         { timeout: timeoutMs },
       );
@@ -229,7 +235,7 @@ export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs,
     } else if (info.backend === 'faster-whisper') {
       const res = await execFileAsync(
         info.path,
-        [wavPath, '--model', info.modelPath || 'base.en', '--language', 'en'],
+        [wavPath, '--model', info.modelPath || 'base.en', '--language', language],
         { timeout: timeoutMs },
       );
       stdout = res.stdout;
@@ -238,17 +244,17 @@ export async function transcribeLocalAudio(wavPath, sttInfo = null, { timeoutMs,
         'import sys',
         'from faster_whisper import WhisperModel',
         'model = WhisperModel(sys.argv[2], device="cpu", compute_type="int8")',
-        'segments, _ = model.transcribe(sys.argv[1], language="en", vad_filter=True)',
+        'segments, _ = model.transcribe(sys.argv[1], language=sys.argv[3], vad_filter=True)',
         'print(" ".join(s.text.strip() for s in segments))',
       ].join('; ');
       const res = await execFileAsync(
         info.path,
-        ['-c', pyScript, wavPath, info.modelPath || 'base.en'],
+        ['-c', pyScript, wavPath, info.modelPath || 'base.en', language],
         { timeout: timeoutMs },
       );
       stdout = res.stdout;
     } else if (info.backend === 'voxtype') {
-      const args = buildVoxtypeArgs(wavPath, info);
+      const args = buildVoxtypeArgs(wavPath, info, { language });
       const res = await execFileAsync(info.path, args, { timeout: timeoutMs });
       stdout = res.stdout;
     } else {

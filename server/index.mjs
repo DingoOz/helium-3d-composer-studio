@@ -19,6 +19,7 @@ import {
   saveLocalConfig,
 } from './setup.mjs';
 import { isTrustedRequest } from './requestGuard.mjs';
+import { probeOllama } from './ollama.mjs';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -38,6 +39,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const localCfg = loadLocalConfig(ROOT_DIR);
 const DEFAULT_MODEL = process.env.HELIUM_MODEL || localCfg.model || 'gemini-helium-low';
 let currentSttMode = process.env.HELIUM_STT_MODE || localCfg.sttMode || 'auto';
+let currentLanguage = localCfg.language;
 let cachedSttInfo = null;
 
 const MIME_TYPES = {
@@ -65,6 +67,38 @@ const agyBridge = new AgyBridge(session, {
   chatterFilter: localCfg.chatterFilter !== false,
   allowDawTools: localCfg.allowDawTools,
 });
+
+// Starts the composer chosen in Setup. Returns after it is ready, failed, or 8 seconds.
+async function connectComposer({ model } = {}) {
+  const cfg = loadLocalConfig(ROOT_DIR);
+  const { chatterFilter } = cfg;
+  if (cfg.composer === 'ollama') {
+    const ollama = { url: cfg.ollamaUrl, model: cfg.ollamaModel, language: cfg.language };
+    const { error, models } = await probeOllama(ollama.url);
+    const problem = error
+      || (!ollama.model && 'Choose an Ollama model in Setup.')
+      || (!models.includes(ollama.model) && `${ollama.model} is not available on ${ollama.url}. Choose another model in Setup.`);
+    if (problem) {
+      agyBridge.ollama = ollama.model ? ollama : null;
+      agyBridge.stop(problem);
+      return problem;
+    }
+    agyBridge.configure({ ollama, model, chatterFilter });
+  } else {
+    const resolved = await resolveAgyBinary(ROOT_DIR);
+    if (!resolved.found) {
+      agyBridge.ollama = null;
+      agyBridge.stop(resolved.error || 'agy binary not found.');
+      return resolved.error;
+    }
+    agyBridge.configure({ ollama: null, agyBin: resolved.path, model, chatterFilter });
+  }
+  await Promise.race([agyBridge.readyPromise, new Promise((r) => setTimeout(r, 8000))]);
+  return null;
+}
+
+// Without allowDawTools, agy silently drops tool calls. Ollama has no such gate.
+const mayLackToolAccess = () => !agyBridge.allowDawTools && !agyBridge.ollama;
 
 function serveFile(res, filePath) {
   fs.readFile(filePath, (err, data) => {
@@ -94,6 +128,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 2. Simple REST API for health / setup / state / direct UI actions
+  if (url.pathname === '/api/setup/ollama-models' && req.method === 'POST') {
+    let body = '';
+    for await (const chunk of req) body += chunk.toString();
+    let address = '';
+    try {
+      address = JSON.parse(body || '{}').url;
+    } catch {}
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(await probeOllama(address)));
+    return;
+  }
+
   if (url.pathname === '/api/setup/status' && req.method === 'GET') {
     const status = await checkSetupStatus({ rootDir: ROOT_DIR, port: PORT, agyBridge, session });
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -105,33 +151,20 @@ const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk.toString();
     try {
-      const { agyBin = '', model, sttMode, chatterFilter } = JSON.parse(body || '{}');
+      const { agyBin, model, sttMode, chatterFilter, composer, ollamaUrl, ollamaModel, language } = JSON.parse(body || '{}');
       const saved = saveLocalConfig(ROOT_DIR, {
-        agyBin: String(agyBin || '').trim(),
+        ...(typeof agyBin === 'string' ? { agyBin } : {}),
+        composer,
+        ollamaUrl,
+        ollamaModel,
+        language,
         ...(model ? { model: String(model).trim() } : {}),
         ...(sttMode ? { sttMode: String(sttMode).trim() } : {}),
         ...(typeof chatterFilter === 'boolean' ? { chatterFilter } : {}),
       });
       currentSttMode = process.env.HELIUM_STT_MODE || saved.sttMode || 'auto';
-      const resolved = await resolveAgyBinary(ROOT_DIR, String(agyBin || '').trim());
-      if (resolved.found) {
-        agyBridge.configure({
-          agyBin: resolved.path,
-          model,
-          chatterFilter: saved.chatterFilter,
-        });
-        await Promise.race([
-          agyBridge.readyPromise,
-          new Promise((r) => setTimeout(r, 8000)),
-        ]);
-      } else {
-        agyBridge.stop();
-        session.setAgyStatus({
-          connected: false,
-          thinking: false,
-          lastError: resolved.error || 'agy binary not found.',
-        });
-      }
+      currentLanguage = saved.language;
+      await connectComposer({ model });
       const status = await checkSetupStatus({ rootDir: ROOT_DIR, port: PORT, agyBridge, session });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: status.ready, status }));
@@ -273,6 +306,7 @@ const server = http.createServer(async (req, res) => {
         if (cachedSttInfo.found) {
           const localRes = await transcribeLocalAudio(wavPath, cachedSttInfo, {
             cpuOnly: localCfg.whisperCpuOnly,
+            language: currentLanguage,
           });
           if (localRes.ok) {
             if (!localRes.text) {
@@ -296,7 +330,7 @@ const server = http.createServer(async (req, res) => {
             });
             const finished = session.finishMicPrompt(micEntry, promptRes);
             const permissionHint = Boolean(
-              !agyBridge.allowDawTools &&
+              mayLackToolAccess() &&
               !promptRes.filtered && !promptRes.direct &&
               finished.status === 'No action',
             );
@@ -327,7 +361,7 @@ const server = http.createServer(async (req, res) => {
       const result = await agyBridge.sendVoiceAudio(wavPath, { durationMs, micEntry });
       const finished = session.finishMicPrompt(micEntry, result);
       const permissionHint = Boolean(
-        !agyBridge.allowDawTools &&
+        mayLackToolAccess() &&
         !result.filtered &&
         finished.status === 'No action',
       );
@@ -433,7 +467,7 @@ wss.on('connection', (ws) => {
           ? session.streamLog.find((e) => e.id === res.streamEntryId)
           : null;
         const permissionHint = Boolean(
-          !agyBridge.allowDawTools &&
+          mayLackToolAccess() &&
           !res.filtered &&
           entry &&
           !entry.intent,
@@ -484,21 +518,15 @@ server.listen(PORT, HOST, async () => {
   console.log(`\n  Helium · 3D Composer Studio`);
   console.log(`  Studio UI : http://${HOST}:${PORT}`);
   console.log(`  MCP Server: http://${HOST}:${PORT}/mcp`);
-  console.log(`  agy Model : ${DEFAULT_MODEL} (unmodified agy stream-json + OAuth)\n`);
+  console.log(localCfg.composer === 'ollama'
+    ? `  Composer  : ${localCfg.ollamaModel || 'no model chosen'} on ${localCfg.ollamaUrl}\n`
+    : `  agy Model : ${DEFAULT_MODEL} (unmodified agy stream-json + OAuth)\n`);
 
-  // Auto-detect local `agy` binary (PATH or ~/.local/bin/agy or saved .studio-config.json)
-  const resolved = await resolveAgyBinary(ROOT_DIR);
-  if (resolved.found) {
-    agyBridge.agyBin = resolved.path;
-    agyBridge.start();
-  } else {
-    session.setAgyStatus({
-      connected: false,
-      thinking: false,
-      lastError: resolved.error,
-    });
-    console.log(`  [Setup Required] ${resolved.error}`);
-    console.log(`  Open http://${HOST}:${PORT} to link your local agy CLI.\n`);
+  // Ollama from Setup, or a local `agy` binary (PATH, ~/.local/bin/agy or saved path)
+  const problem = await connectComposer();
+  if (problem) {
+    console.log(`  [Setup Required] ${problem}`);
+    console.log(`  Open http://${HOST}:${PORT} to finish setup.\n`);
   }
 });
 

@@ -380,10 +380,13 @@
         <div class="setup-header">
           <div>
             <span class="alpha-badge">EARLY ALPHA</span>
-            <h2>Link Local Antigravity CLI (<code>agy</code>)</h2>
-            <p class="setup-sub">
+            <h2>Connect Your Composer</h2>
+            <p class="setup-sub" data-composer="agy">
               Helium · 3D Composer Studio connects to your local, unmodified <code>agy</code> CLI over
               MCP. Your credentials stay strictly inside <code>agy</code> — this app never reads or stores tokens.
+            </p>
+            <p class="setup-sub" data-composer="ollama">
+              Your requests go to a model on your own Ollama server. No Google account is needed.
             </p>
           </div>
           <button id="setup-close-btn" class="mute-btn" title="Close">✕</button>
@@ -393,14 +396,14 @@
           <div class="check-row">
             <span id="chk-agy-dot" class="chk-dot"></span>
             <div class="check-info">
-              <div class="check-title">Local <code>agy</code> Binary</div>
+              <div id="chk-agy-title" class="check-title">Local <code>agy</code> Binary</div>
               <div id="chk-agy-detail" class="check-detail">Checking…</div>
             </div>
           </div>
           <div class="check-row">
             <span id="chk-conn-dot" class="chk-dot"></span>
             <div class="check-info">
-              <div class="check-title"><code>agy</code> Session &amp; Auth (Gemini Helium)</div>
+              <div id="chk-conn-title" class="check-title"><code>agy</code> Session &amp; Auth (Gemini Helium)</div>
               <div id="chk-conn-detail" class="check-detail">Checking…</div>
             </div>
           </div>
@@ -418,7 +421,7 @@
               <div id="chk-stt-detail" class="check-detail">Checking…</div>
             </div>
           </div>
-          <div class="check-row">
+          <div class="check-row" data-composer="agy">
             <span id="chk-tools-dot" class="chk-dot"></span>
             <div class="check-info">
               <div class="check-title">Live DAW MCP Tool Access (<code>allowDawTools</code>)</div>
@@ -431,6 +434,34 @@
 
         <form id="setup-form" class="setup-form">
           <label class="setup-label">
+            <span>Composer</span>
+            <select id="setup-composer">
+              <option value="agy">Antigravity CLI (agy, Google account)</option>
+              <option value="ollama">Ollama (your own server)</option>
+            </select>
+          </label>
+
+          <label class="setup-label" data-composer="ollama">
+            <span>Ollama server address</span>
+            <span class="setup-inline">
+              <input
+                id="setup-ollama-url"
+                type="text"
+                inputmode="url"
+                placeholder="http://127.0.0.1:11434"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" id="setup-ollama-find" class="pill-btn">Find Models</button>
+            </span>
+          </label>
+
+          <label class="setup-label" data-composer="ollama">
+            <span>Ollama model (only models that support tools)</span>
+            <select id="setup-ollama-model"></select>
+          </label>
+
+          <label class="setup-label" data-composer="agy">
             <span>Custom <code>agy</code> path (optional — leave blank to auto-detect)</span>
             <input
               id="setup-agy-bin"
@@ -441,12 +472,21 @@
           </label>
 
           <label class="setup-label">
-            <span>Default Gemini Helium Model</span>
+            <span data-composer="agy">Default Gemini Helium Model</span>
+            <span data-composer="ollama">Speed (low and medium answer directly, high and xhigh think first)</span>
             <select id="setup-model">
               <option value="gemini-helium-low">gemini-helium-low (Fastest for live jamming)</option>
               <option value="gemini-helium-medium">gemini-helium-medium</option>
               <option value="gemini-helium-high">gemini-helium-high</option>
               <option value="gemini-helium-xhigh">gemini-helium-xhigh</option>
+            </select>
+          </label>
+
+          <label class="setup-label">
+            <span>Language you speak<span data-composer="ollama"> (replies use it too)</span></span>
+            <select id="setup-language">
+              <option value="en">English</option>
+              <option value="tr">Türkçe</option>
             </select>
           </label>
 
@@ -464,7 +504,7 @@
             <span>Pre-filter casual chatter locally ("Nice.", "That's sick.") to skip agy latency</span>
           </label>
 
-          <div class="setup-steps">
+          <div class="setup-steps" data-composer="agy">
             <div class="steps-title">First time setting up <code>agy</code>?</div>
             <ol>
               <li>Install Google Antigravity CLI from <code>https://antigravity.google</code></li>
@@ -475,7 +515,7 @@
 
           <div class="setup-actions">
             <button type="button" id="setup-skip-btn" class="pill-btn">Continue Offline</button>
-            <button type="submit" id="setup-connect-btn" class="send-btn">Test &amp; Connect agy</button>
+            <button type="submit" id="setup-connect-btn" class="send-btn">Test &amp; Connect</button>
           </div>
         </form>
       </div>

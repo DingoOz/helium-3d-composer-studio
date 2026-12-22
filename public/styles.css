@@ -1256,6 +1256,21 @@ body.projection-mode .mic-popover {
   border-color: var(--cyan);
 }
 
+.setup-form [data-composer].hidden,
+.setup-card [data-composer].hidden {
+  display: none;
+}
+
+.setup-inline {
+  display: flex;
+  gap: 8px;
+}
+
+.setup-inline input {
+  flex: 1;
+  min-width: 0;
+}
+
 .setup-label select option {
   background: #0d0920;
 }
