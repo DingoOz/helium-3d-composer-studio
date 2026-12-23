@@ -320,7 +320,7 @@ function renderVoiceBar() {
     heardText = voiceUi.deadMic
       ? 'Check your selected microphone or OS input mute.'
       : voiceUi.speaking
-        ? 'Keep speaking, pause ~1.2s — or press Enter to send now'
+        ? 'Pause to send or press Enter now'
         : 'Speak a command (or hold Space for uninterrupted Push-to-Talk)';
   }
   if (voiceHeard.textContent !== heardText) {
@@ -734,6 +734,7 @@ function connectWs() {
     }
 
     if (msg.type === 'state') {
+      if (typeof msg.quickVoice === 'boolean') ears.quickVoice = msg.quickVoice;
       // Apply the studio default once, without replacing a browser preference
       // or switching an active mic when the socket reconnects.
       if (!state && !micModeChosen && Object.hasOwn(MIC_MODE_PILL, msg.defaultMicMode)) {
