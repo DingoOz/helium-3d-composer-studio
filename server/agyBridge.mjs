@@ -498,6 +498,16 @@ export class AgyBridge {
     }
     if (/^clean (?:up )?(?:the )?mix$/.test(command)) return edit(() => this.session.cleanMix(), 'Clean mix applied.');
     if (command === 'undo' || command === 'redo') return edit(() => this.session[command](), command);
+    const mute = /^(unmute|mute) (?:the )?(drums|bass|bass ?line|chords|harmony|vocals|arp|arpeggiator)$/.exec(command);
+    if (mute) {
+      const role = { 'bass line': 'bass', bassline: 'bass', chords: 'harmony', arpeggiator: 'arp' }[mute[2]] || mute[2];
+      // Only act on an unambiguous role. setPatch otherwise falls back to harmony.
+      const matches = Object.keys(tracks).filter(name => tracks[name].role === role);
+      if (matches.length !== 1) return null;
+      const muted = mute[1] === 'mute';
+      return edit(() => this.session.setPatch({ track: matches[0], muted }),
+        `${muted ? 'Muted' : 'Unmuted'} ${mute[2]}.`);
+    }
     const vocal = /^(dry|tune|harmony|vocoder) vocals?$/.exec(command);
     if (vocal) return edit(() => this.session.setPatch({
       track: 'vocals', fx: { vocalMode: vocal[1] },
