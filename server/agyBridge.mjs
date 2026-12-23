@@ -472,7 +472,8 @@ export class AgyBridge {
   // Only unambiguous, complete commands go to the existing manual controls.
   // Preserve the current patches. Leave qualifiers and multi-part edits to agy.
   quickControl(transcript) {
-    const command = String(transcript).trim().toLowerCase().replace(/^let['’]?s /, '').replace(/[.!]+$/, '').replace(/\s+/g, ' ');
+    // Whisper can end a complete short utterance with a comma.
+    const command = String(transcript).trim().toLowerCase().replace(/^let['’]?s /, '').replace(/[.,!]+$/, '').replace(/\s+/g, ' ');
     const { tracks, bpm } = this.session.state;
     const edit = (action, message) => () => {
       const result = action();
