@@ -152,29 +152,6 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(loadLocalConfig('.').sttMode, 'local');
   });
 
-  it('applies simple opted-in local commands once, preserving patches and undo', async () => {
-    const session = new StudioSession();
-    const bridge = new AgyBridge(session);
-    session.generateBassline({ instrument: 'synth_bass' });
-    session.generateDrums({ drumKit: '909' });
-    const send = words => bridge.sendVoicePrompt(words, { quickVoice: true });
-    assert.equal((await send('Add a drum beat.')).direct, true);
-    assert.equal(session.streamLog.at(-2).intent.action, 'compose.generate_drums');
-    assert.equal(session.state.tracks.drums.fx.drumKit, '909');
-    assert.equal((await send('Add a bass line!')).direct, true);
-    assert.equal(session.state.tracks.bass.inst, 'synth_bass');
-    assert.equal(session.activePromptEventId, null);
-    await send('Stop the music.');
-    assert.equal(session.state.playing, false);
-    await send('Start your music.');
-    assert.equal(session.state.playing, true);
-    assert.equal(bridge.proc, null);
-    assert.equal(session.getHistorySummary().canUndo, true);
-    for (const other of ['Do not add drums', 'Add drums and bass', 'Play?', 'Bye!', 'Add a quieter bass']) {
-      assert.equal(bridge.quickControl(other), null);
-    }
-  });
-
   it('mutes and unmutes a single matching role locally without guessing a track', async () => {
     const session = new StudioSession();
     session.loadPreset('afterhours-techno');
@@ -197,6 +174,29 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
       assert.equal(bridge.quickControl(words), null);
     }
     assert.equal(session.state.tracks.harmony.muted, false);
+  });
+
+  it('applies simple opted-in local commands once, preserving patches and undo', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session);
+    session.generateBassline({ instrument: 'synth_bass' });
+    session.generateDrums({ drumKit: '909' });
+    const send = words => bridge.sendVoicePrompt(words, { quickVoice: true });
+    assert.equal((await send('Add a drum beat.')).direct, true);
+    assert.equal(session.streamLog.at(-2).intent.action, 'compose.generate_drums');
+    assert.equal(session.state.tracks.drums.fx.drumKit, '909');
+    assert.equal((await send('Add a bass line!')).direct, true);
+    assert.equal(session.state.tracks.bass.inst, 'synth_bass');
+    assert.equal(session.activePromptEventId, null);
+    await send('Stop the music.');
+    assert.equal(session.state.playing, false);
+    await send('Start your music.');
+    assert.equal(session.state.playing, true);
+    assert.equal(bridge.proc, null);
+    assert.equal(session.getHistorySummary().canUndo, true);
+    for (const other of ['Do not add drums', 'Add drums and bass', 'Play?', 'Bye!', 'Add a quieter bass']) {
+      assert.equal(bridge.quickControl(other), null);
+    }
   });
 
   it('interprets spoken tempo changes relative to the current beat with undo', async () => {
