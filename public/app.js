@@ -676,9 +676,18 @@ document.addEventListener('click', () => {
   ensureAudioUnlocked().catch(() => {});
 }, { once: true, capture: true });
 
-function refreshMidiOutputs() {
-  midiSelect.value = audio.selectedMidiOutput ? 'midi:' + audio.selectedMidiOutput.id : audio.acoustic ? 'acoustic' : 'patches';
+async function refreshMidiOutputs() {
+  const choice = () => audio.selectedMidiOutput ? 'midi:' + audio.selectedMidiOutput.id : audio.acoustic ? 'acoustic' : 'patches';
+  const discover = midiSelect.value === 'devices';
+  midiSelect.value = choice();
   renderTracks();
+  if (!discover) return;
+  const outputs = await audio.listMidiOutputs();
+  for (const option of [...midiSelect.options]) if (option.value.startsWith('midi:')) option.remove();
+  for (const out of outputs) midiSelect.add(new Option('MIDI · ' + out.name, 'midi:' + out.id));
+  if (audio.selectedMidiOutput && !outputs.some(out => out.id === audio.selectedMidiOutput.id)) audio.selectMidiOutput('');
+  midiSelect.value = choice();
+  interimCaption.textContent = outputs.length ? 'Choose a MIDI output from the sound menu.' : 'No MIDI outputs available.';
 }
 
 function applySound() {
@@ -688,15 +697,9 @@ function applySound() {
   refreshMidiOutputs();
 }
 
-midiSelect.addEventListener('change', async () => {
-  if (midiSelect.value !== 'devices') return applySound();
-  refreshMidiOutputs();
-  const outputs = await audio.listMidiOutputs();
-  for (const option of [...midiSelect.options]) if (option.value.startsWith('midi:')) option.remove();
-  for (const out of outputs) midiSelect.add(new Option('MIDI · ' + out.name, 'midi:' + out.id));
-  if (audio.selectedMidiOutput && !outputs.some(out => out.id === audio.selectedMidiOutput.id)) audio.selectMidiOutput('');
-  refreshMidiOutputs();
-  interimCaption.textContent = outputs.length ? 'Choose a MIDI output from the sound menu.' : 'No MIDI outputs available.';
+midiSelect.addEventListener('change', () => {
+  if (midiSelect.value === 'devices') refreshMidiOutputs();
+  else applySound();
 });
 
 let replyTimer;
