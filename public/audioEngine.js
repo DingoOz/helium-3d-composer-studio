@@ -683,15 +683,6 @@ export class StudioAudioEngine {
     this.ticker = createWorkerTicker(this.lookaheadMs, () => this._schedulerTick());
   }
 
-  stopScheduler() {
-    this._stopVocalPlayback();
-    if (this.ticker) {
-      this.ticker.stop();
-      this.ticker = null;
-    }
-    this.isRunning = false;
-  }
-
   // Pausing the clock alone leaves previously scheduled notes, delay and
   // reverb audible. Retire the complete graph and reopen only on request.
   silence() {
@@ -718,6 +709,15 @@ export class StudioAudioEngine {
     this.trackBusses.clear();
     this.sampleTurns?.clear();
     this.onQuantizeState({ pending: false, mode: this.quantization, beatsUntilCommit: 0 });
+  }
+
+  stopScheduler() {
+    this._stopVocalPlayback();
+    if (this.ticker) {
+      this.ticker.stop();
+      this.ticker = null;
+    }
+    this.isRunning = false;
   }
 
   _schedulerTick() {

@@ -805,7 +805,6 @@ async function ensureAudioUnlocked() {
   }
 }
 
-
 async function refreshMidiOutputs() {
   const outputs = await audio.listMidiOutputs();
   midiSelect.innerHTML = '<option value="">MIDI Out: Built-in Web Audio</option>';
