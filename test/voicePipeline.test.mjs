@@ -152,6 +152,30 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(loadLocalConfig('.').sttMode, 'local');
   });
 
+  it('mutes and unmutes a single matching role locally without guessing a track', async () => {
+    const session = new StudioSession();
+    session.loadPreset('afterhours-techno');
+    const bridge = new AgyBridge(session);
+    for (const [words, name, muted] of [
+      ['Mute the drums.', 'drums', true], ['Unmute drums!', 'drums', false],
+      ['Mute the arpeggiator', 'sequence', true], ['Mute the bass line', 'bass', true],
+    ]) {
+      const entry = session.beginMicPrompt();
+      const result = await bridge.sendVoicePrompt(words, { quickVoice: true, micEntry: entry });
+      assert.equal(result.direct, true);
+      assert.equal(session.finishMicPrompt(entry, result).status, 'Applied');
+      assert.equal(session.state.tracks[name].muted, muted);
+    }
+    assert.equal(bridge.proc, null);
+    session.undo();
+    assert.equal(session.state.tracks.bass.muted, false);
+    session.ensureTrack('extra', { role: 'drums', inst: 'drums' });
+    for (const words of ['Mute drums', 'Mute vocals', 'Do not mute bass', 'Mute chords and bass']) {
+      assert.equal(bridge.quickControl(words), null);
+    }
+    assert.equal(session.state.tracks.harmony.muted, false);
+  });
+
   it('applies simple opted-in local commands once, preserving patches and undo', async () => {
     const session = new StudioSession();
     const bridge = new AgyBridge(session);
