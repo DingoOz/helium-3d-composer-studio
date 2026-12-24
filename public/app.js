@@ -12,7 +12,6 @@ import {
 } from './wavExporter.js';
 
 const canvas = document.getElementById('scene-canvas');
-const audioUnlockBtn = document.getElementById('audio-unlock-btn');
 const sessionBadge = document.getElementById('session-badge');
 const sessionMeta = document.getElementById('session-meta');
 const jsonLog = document.getElementById('json-log');
@@ -556,19 +555,27 @@ function pulseTrackCard(trackName) {
   );
 }
 
-let setupDismissed = false;
 let liveToolSteps = [];
 
 let state = null;
 let choosingInstrument = true;
+let sessionGeneration = 0;
+let resetting = false;
+let openingRequest = false;
+let legacyPart = null;
 const starter = document.getElementById('starter');
 const resumeProject = document.getElementById('resume-project');
 const starterSaved = document.getElementById('starter-saved');
+const starterHint = document.getElementById('starter-hint');
+const hintText = starterHint.innerHTML;
+const firstPlaceholder = promptInput.placeholder;
 
 function syncPlayback() {
   if (!state) return;
   const count = Object.keys(state.tracks || {}).length;
-  starterSaved.hidden = !count;
+  starterSaved.hidden = resetting || !count;
+  promptInput.placeholder = tutorials.isOpen && tutorials.activeSongId ? 'Say or send the tutorial prompt'
+    : choosingInstrument ? firstPlaceholder : 'Type a request, e.g. “Add guitar”';
   resumeProject.textContent = 'Resume ' + state.style + ' · ' + state.bpm + ' BPM';
   document.body.classList.toggle('choosing-instrument', choosingInstrument);
   // A second tab may have a song running. Never pause that client or let
@@ -578,16 +585,114 @@ function syncPlayback() {
 }
 
 function enterProject() {
+  if (resetting) return;
   choosingInstrument = false;
+  openingRequest = false;
   syncPlayback();
+}
+
+function quietStudio() {
+  sessionGeneration++;
+  openingRequest = false;
+  legacyPart = null;
+  choosingInstrument = true;
+  cancelVocalCountIn();
+  ears.stopSpeech(false);
+  ears.stopHum(false);
+  ears.stopVocalCapture(false);
+  audio.silence();
+  audioUnlocked = false;
+  clearTimeout(replyTimer);
+  clearTimeout(voiceUi.hideTimer);
+  Object.assign(voiceUi, {
+    lastTranscript: '', heard: '', outcome: '', outcomeKind: '', canUndo: false,
+    speaking: false, composing: false, transcribing: false, showMicPick: false,
+  });
+  liveToolSteps = [];
+  renderVoiceBar();
+  btnHum.classList.remove('hum-live');
+  btnHum.textContent = '🎵 Hum';
+  interimCaption.textContent = '';
+  promptInput.value = '';
+  starterHint.innerHTML = hintText;
+  performanceStudio.enable(false);
+  drawer.toggle(false);
+  syncMicControls();
+  syncPlayback();
+}
+
+function startOver(lesson = null) {
+  quietStudio();
+  if (!state || ws?.readyState !== WebSocket.OPEN) {
+    interimCaption.textContent = 'Audio stopped. Reconnect before starting over.';
+    return false;
+  }
+  if (resetting) return false;
+  return clearForStart(lesson);
+}
+
+function clearForStart(lesson) {
+  const populated = Object.keys(state.tracks).length || Object.keys(state.sections || {}).length;
+  if (!populated && !lesson && !legacyPart) {
+    if (state.playing) sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: false } });
+    return true;
+  }
+  resetting = true;
+  starterSaved.hidden = true;
+  if (populated) {
+    sendWs({ type: 'direct_tool', tool: 'session_save_take',
+      args: { description: lesson ? 'Before tutorial: ' + lesson.title : 'Before Start Over' } });
+  }
+  sendWs({ type: 'direct_tool', tool: 'session_control',
+    args: { clearAll: true, playing: false, ...(lesson ? { bpm: lesson.bpm, key: lesson.key } : {}) } });
+  return true;
+}
+
+// Older sessions can keep their in-memory undo stacks when the browser is
+// updated. Wait for the empty snapshot before unmuting their first choice.
+function startLegacyPart(name) {
+  if (name === 'resume') {
+    enterProject();
+    sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
+    return;
+  }
+  const parts = {
+    drums: ['compose_generate_drums', { drumKit: 'acoustic_disco' }],
+    bass: ['compose_generate_bassline', { instrument: 'upright_bass' }],
+    piano: ['compose_generate_harmony', { track: 'piano', instrument: 'grand_piano' }],
+    guitar: ['compose_generate_harmony', { track: 'guitar', instrument: 'nylon_guitar' }],
+    strings: ['compose_generate_harmony', { track: 'strings', instrument: 'studio_strings' }],
+    arpeggiator: ['compose_generate_arp', {}],
+  };
+  legacyPart = parts[name];
+  if (!legacyPart) return;
+  clearForStart();
 }
 
 starter.addEventListener('click', async (e) => {
   const button = e.target.closest('button');
-  if (!button || !state || ws?.readyState !== WebSocket.OPEN) return;
-  await ensureAudioUnlocked();
-  const transcript = button === resumeProject ? 'Resume project' : 'Add ' + button.dataset.first;
-  sendWs({ type: 'voice_prompt', transcript, source: 'starter' });
+  if (!button || !choosingInstrument || resetting || starter.hasAttribute('aria-busy')) return;
+  if (!state || ws?.readyState !== WebSocket.OPEN) {
+    starterHint.textContent = 'Waiting for the studio to connect. Try again in a moment.';
+    return;
+  }
+  const revision = state.editRevision;
+  const generation = sessionGeneration;
+  starter.setAttribute('aria-busy', 'true');
+  starterHint.textContent = 'Loading instruments…';
+  try {
+    await ensureAudioUnlocked();
+    if (!choosingInstrument || generation !== sessionGeneration) return;
+    if (ws?.readyState !== WebSocket.OPEN) throw new Error('Studio disconnected. Try again once connected.');
+    const transcript = button === resumeProject ? 'Resume project' : 'Add ' + button.dataset.first;
+    if (revision == null) startLegacyPart(button === resumeProject ? 'resume' : button.dataset.first);
+    else sendWs({ type: 'voice_prompt', transcript, source: 'starter', openingRevision: revision });
+    starterHint.innerHTML = hintText;
+  } catch (error) {
+    starterHint.textContent = error.message;
+  } finally {
+    starter.removeAttribute('aria-busy');
+  }
 });
 let audioUnlocked = false;
 const bootTime = performance.now();
@@ -608,11 +713,24 @@ try {
 }
 const tutorials = new StudioTutorials(tutorialPanelEl, {
   onToggle: (open) => {
+    document.body.classList.toggle('tutorial-open', open);
+    if (open) {
+      tutorials.activeSongId = null;
+      quietStudio();
+      if (state?.playing) sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: false } });
+    }
+    syncPlayback();
     btnTutorial?.classList.toggle('active', open);
     btnTutorial?.setAttribute('aria-expanded', String(open));
   },
   onSendPrompt: async (prompt) => {
+    if (resetting || ws?.readyState !== WebSocket.OPEN) {
+      interimCaption.textContent = 'Wait for the studio to be ready, then send the prompt.';
+      return false;
+    }
+    const generation = sessionGeneration;
     await ensureAudioUnlocked();
+    if (generation !== sessionGeneration || ws?.readyState !== WebSocket.OPEN) return false;
     clearTimeout(voiceUi.hideTimer);
     voiceUi.heard = `“${prompt}”`;
     voiceUi.lastTranscript = prompt;
@@ -623,10 +741,7 @@ const tutorials = new StudioTutorials(tutorialPanelEl, {
     renderVoiceBar();
     sendWs({ type: 'voice_prompt', transcript: prompt, source: 'tutorial' });
   },
-  onClearSession: () => {
-    cancelVocalCountIn();
-    sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true } });
-  },
+  onClearSession: startOver,
   onFeedback: (text) => {
     clearTimeout(replyTimer);
     interimCaption.textContent = text;
@@ -679,9 +794,10 @@ const audio = new StudioAudioEngine({
 
 async function ensureAudioUnlocked() {
   if (!audioUnlocked) {
+    const generation = sessionGeneration;
     await audio.init();
+    if (generation !== sessionGeneration) return;
     audioUnlocked = true;
-    audioUnlockBtn.classList.add('hidden');
     if (state) syncPlayback();
     refreshMidiOutputs();
   } else if (audio.ctx?.state === 'suspended') {
@@ -689,11 +805,6 @@ async function ensureAudioUnlocked() {
   }
 }
 
-// Removing the banner on pointerdown moves the controls before pointerup,
-// so the first click never reaches the button that was pressed.
-document.addEventListener('click', () => {
-  ensureAudioUnlocked().catch(() => {});
-}, { once: true, capture: true });
 
 async function refreshMidiOutputs() {
   const outputs = await audio.listMidiOutputs();
@@ -712,7 +823,7 @@ midiSelect.addEventListener('change', () => {
 
 let replyTimer;
 function showCommandReply(data) {
-  if (choosingInstrument && (data?.started || (data?.status === 'Applied' && data.started !== false))) enterProject();
+  if (choosingInstrument && openingRequest && (data?.started || (data?.status === 'Applied' && data.started !== false))) enterProject();
   const response = String(data?.response || '').trim();
   const transcript = String(data?.transcript || '').trim();
   // Local transcription can return only sound labels instead of spoken words.
@@ -782,6 +893,15 @@ function connectWs() {
       }
       if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
+      if (resetting && !state.playing && !Object.keys(state.tracks).length) {
+        resetting = false;
+        if (legacyPart) {
+          const [tool, args] = legacyPart;
+          legacyPart = null;
+          enterProject();
+          sendWs({ type: 'direct_tool', tool, args });
+        }
+      }
       syncPlayback();
       visualizer?.updateVisualState(state.visuals);
       syncVisualsPanel(state.visuals);
@@ -827,6 +947,8 @@ function connectWs() {
   };
 
   ws.onclose = () => {
+    resetting = false;
+    legacyPart = null;
     cancelVocalCountIn();
     ears.stopSpeech(false);
     statusDot.className = 'status-dot';
@@ -837,10 +959,23 @@ function connectWs() {
 
 const performanceStudio = initPerformance(audio, sendWs, () => state, updateStatusPill);
 function sendWs(payload) {
+  if (payload.tool === 'transcribe_vocal_melody' && choosingInstrument) enterProject();
   if (payload.type === 'voice_prompt') {
     payload.performance = performanceStudio.enabled;
-    if (choosingInstrument && !payload.humNotes && payload.source !== 'tutorial') {
-      payload.openingRevision = state?.editRevision;
+    if (choosingInstrument && !payload.humNotes && payload.source !== 'tutorial' && !tutorials.isOpen) {
+      if (state && state.editRevision == null) {
+        const choice = payload.transcript.toLowerCase().trim().replace(/[.!?,]+$/, '')
+          .replace(/^(?:please )?(?:add|play|start with|bring in) (?:an? |the |some )?/, '')
+          .replace(/^(?:upright|acoustic|nylon|grand) /, '');
+        const part = { drum: 'drums', beat: 'drums', arp: 'arpeggiator', 'resume project': 'resume' }[choice] || choice;
+        if (['drums', 'bass', 'piano', 'guitar', 'strings', 'arpeggiator', 'resume'].includes(part)) {
+          voiceUi.composing = false;
+          renderVoiceBar();
+          return startLegacyPart(part);
+        }
+      }
+      openingRequest = true;
+      payload.openingRevision ??= state?.editRevision;
     } else if (choosingInstrument) enterProject();
   }
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -1220,7 +1355,9 @@ const ears = new StudioEars({
     renderVoiceBar();
   },
   onVoiceAudio: async (blob, durationMs, signal) => {
-    const opening = choosingInstrument && state ? '&opening=' + state.editRevision : '';
+    if (resetting) return;
+    openingRequest = choosingInstrument;
+    const opening = choosingInstrument && !tutorials.isOpen && state?.editRevision != null ? '&opening=' + state.editRevision : '';
     const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}&performance=${Number(performanceStudio.enabled)}${opening}`, {
       method: 'POST',
       headers: { 'Content-Type': blob.type },
@@ -1308,9 +1445,11 @@ const ears = new StudioEars({
     updateStatusPill();
   },
   onVocalFinished: async (blob, { bars }) => {
+    const generation = sessionGeneration;
     try {
       interimCaption.textContent = '🎤 Aligning vocal take to loop…';
       await audio.setVocalAudioBlob(blob, { bars, latencyCompMs: 45 });
+      if (generation !== sessionGeneration) return;
       sendWs({
         type: 'direct_tool',
         tool: 'vocals_register_take',
@@ -1350,11 +1489,13 @@ function cancelVocalCountIn() {
 }
 
 async function toggleMicMode(toggle) {
+  const generation = sessionGeneration;
   cancelVocalCountIn();
   micOpening = true;
   syncMicControls();
   try {
     await ensureAudioUnlocked();
+    if (generation !== sessionGeneration) return;
     await toggle();
     updateStatusPill();
   } catch (err) {
@@ -1930,9 +2071,8 @@ btnProject.addEventListener('click', toggleProjectionMode);
 statusPill.addEventListener('click', toggleProjectionMode);
 
 btnClear.addEventListener('click', () => {
-  cancelVocalCountIn();
-  choosingInstrument = true;
-  sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true, playing: false } });
+  if (tutorials.isOpen) tutorials.toggle(false);
+  startOver();
 });
 
 modelSelect.addEventListener('change', () => {
@@ -2081,15 +2221,13 @@ function renderSetupStatus(info) {
   if (ws?.readyState === WebSocket.OPEN) updateStatusPill();
 }
 
-async function refreshSetupStatus({ autoOpenIfNeeded = false } = {}) {
+async function refreshSetupStatus() {
   try {
     const info = await fetch('/api/setup/status').then((r) => r.json());
     renderSetupStatus(info);
 
-    // A late setup check must not cover a working local voice session.
-    if (autoOpenIfNeeded && !setupDismissed && !info.ready && !info.agyStarting && !canUseLocalVoice(info)) {
-      setupModal.classList.remove('hidden');
-    }
+    // Local instrument choices work without a configured composer.
+    // Keep Setup available in the toolbar without interrupting a selection.
     return info;
   } catch {
     return null;
@@ -2102,7 +2240,6 @@ function openSetupModal() {
 }
 
 function closeSetupModal() {
-  setupDismissed = true;
   setupModal.classList.add('hidden');
 }
 
@@ -2269,6 +2406,7 @@ window.addEventListener('keydown', async (e) => {
   if (e.repeat && ['m', 'h', 'v'].includes(e.key.toLowerCase())) return;
   if (e.key === 'Escape' && cancelVocalCountIn()) return;
   if (e.code === 'Space' || e.key === ' ') {
+    if (!e.shiftKey && e.target?.closest?.('#starter button, #btn-clear, #tutorial-panel button, #btn-tutorial')) return;
     e.preventDefault();
     if (e.repeat) return;
     if (e.shiftKey) {
@@ -2327,4 +2465,4 @@ connectWs();
 loadStarterPresetsList();
 animate();
 // Check local agy CLI health shortly after load (gives agy ~2.5s to finish initial handshake)
-setTimeout(() => refreshSetupStatus({ autoOpenIfNeeded: true }), 2600);
+setTimeout(refreshSetupStatus, 2600);

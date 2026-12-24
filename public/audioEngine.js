@@ -692,6 +692,34 @@ export class StudioAudioEngine {
     this.isRunning = false;
   }
 
+  // Pausing the clock alone leaves previously scheduled notes, delay and
+  // reverb audible. Retire the complete graph and reopen only on request.
+  silence() {
+    const context = this.ctx;
+    this.cancelCountIn();
+    this.stopScheduler();
+    this.analyser?.disconnect();
+    if (context && context.state !== 'closed') context.close().catch(() => {});
+    const output = this.selectedMidiOutput;
+    if (output) {
+      const channels = new Set(Object.values(this.state?.tracks || {}).map(t => (t.midiChannel || 1) - 1));
+      try {
+        output.clear?.();
+        for (const channel of channels) output.send([0xb0 | channel, 120, 0]);
+      } catch {} // The device may have been unplugged.
+    }
+    this.ctx = this.masterGain = this.analyser = this.delayNode = null;
+    this.compressor = this.limiter = this.mixInput = this.delaySend = this.reverbSend = null;
+    this.ducking = false;
+    this.preSpeechGain = null;
+    this.pendingState = this.state = null;
+    this.currentStep = this.lastScheduledStep = this.nextStepTime = 0;
+    this.activeVoices.length = 0;
+    this.trackBusses.clear();
+    this.sampleTurns?.clear();
+    this.onQuantizeState({ pending: false, mode: this.quantization, beatsUntilCommit: 0 });
+  }
+
   _schedulerTick() {
     if (!this.ctx || !this.state || !this.state.playing) return;
 
