@@ -1,6 +1,6 @@
 // Faster-than-realtime OfflineAudioContext Stereo WAV Mixdown + Individual Stems (.zip)
 // + Standard MIDI (.mid) Export helper for Helium · 3D Composer Studio (#11)
-import { loopSong, StudioAudioEngine } from './audioEngine.js';
+import { StudioAudioEngine } from './audioEngine.js';
 
 export function encodeAudioBufferToWav(audioBuffer) {
   const numChannels = Math.min(2, audioBuffer.numberOfChannels || 2);
@@ -171,7 +171,7 @@ export async function renderSessionOffline(
   const bars = Math.max(1, Number(state?.bars) || 4);
   const secPerBeat = 60 / bpm;
   const loopSec = bars * 4 * secPerBeat;
-  const sections = loopSong(state);
+  const sections = StudioAudioEngine.loopSong(state);
   const passes = Math.max(1, Math.floor(loops) || 1) * Math.max(1, sections.length);
   const totalSec = loopSec * passes + 1.2; // tail for reverb/delay decay
   if (totalSec * sampleRate > 32_000_000) {

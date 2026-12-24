@@ -68,12 +68,6 @@ const sectionLevels = {
   Outro:     { drums: [0.92, 0],    bass: [0.84, 0],    other: [1, 0.08] },
 };
 
-export function loopSong(state) {
-  if (state?.playMode !== 'arrangement' || !state.arrangement?.length) return [];
-  return state.arrangement.every(name => state.sections?.[name]?.fromLoop === true &&
-    Object.hasOwn(sectionLevels, name)) ? state.arrangement : [];
-}
-
 function hashArrangementSignature(st) {
   if (!st) return '';
   const trackSigs = Object.entries(st.tracks || {})
@@ -90,6 +84,12 @@ function hashArrangementSignature(st) {
 }
 
 export class StudioAudioEngine {
+  static loopSong(state) {
+    if (state?.playMode !== 'arrangement' || !state.arrangement?.length) return [];
+    return state.arrangement.every(name => state.sections?.[name]?.fromLoop === true &&
+      Object.hasOwn(sectionLevels, name)) ? state.arrangement : [];
+  }
+
   constructor({ onNoteTriggered, onQuantizeState, onSectionAdvance, onBarTick } = {}) {
     this.ctx = null;
     this.masterGain = null;
@@ -386,8 +386,8 @@ export class StudioAudioEngine {
       (t) => (t.notes && t.notes.length > 0) || t.role === 'vocals',
     );
     const arrangementChanged = hashArrangementSignature(this.state) !== hashArrangementSignature(newState);
-    const wasSong = loopSong(this.state).length > 0;
-    const isSong = loopSong(newState).length > 0;
+    const wasSong = StudioAudioEngine.loopSong(this.state).length > 0;
+    const isSong = StudioAudioEngine.loopSong(newState).length > 0;
     if (wasSong !== isSong || this.state.activeSection !== newState.activeSection) this.nextSongSection = null;
     if (isSong && !wasSong) this.currentStep = 0;
     if (wasSong && !isSong && this.ctx) {
@@ -778,7 +778,7 @@ export class StudioAudioEngine {
       }
 
       // Lookahead can cross a boundary before the WebSocket reply arrives.
-      if (loopSong(this.state).length) {
+      if (StudioAudioEngine.loopSong(this.state).length) {
         const name = this.nextSongSection || this.state.activeSection;
         this._scheduleSectionStep(name, stepIndex, totalSteps, this.nextStepTime);
       }
@@ -813,7 +813,7 @@ export class StudioAudioEngine {
           ? arrangementIndex
           : arrangement.indexOf(activeSection);
         const nextIndex = (idx + 1) % arrangement.length;
-        if (loopSong(this.state).length) this.nextSongSection = arrangement[nextIndex];
+        if (StudioAudioEngine.loopSong(this.state).length) this.nextSongSection = arrangement[nextIndex];
         this.onSectionAdvance(arrangement[nextIndex], nextIndex);
       }
       this.currentStep = nextStep;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { StudioSession } from '../server/session.mjs';
 import { AgyBridge } from '../server/agyBridge.mjs';
 import { executeDawTool } from '../server/mcp.mjs';
-import { loopSong, StudioAudioEngine } from '../public/audioEngine.js';
+import { StudioAudioEngine } from '../public/audioEngine.js';
 import { renderSessionOffline } from '../public/wavExporter.js';
 
 function withPart() {
@@ -34,7 +34,7 @@ it('voice and direct tools keep notes, live edits and saved projects intact acro
   const original = session.captureMusicalState();
   assert.match(bridge.quickControl('Build a song.')(), /Intro/);
   const sections = ['Intro', 'Build', 'Breakdown', 'Drop', 'Outro'];
-  assert.deepEqual(loopSong(session.state), sections);
+  assert.deepEqual(StudioAudioEngine.loopSong(session.state), sections);
   assert.deepEqual(session.state.tracks, original.tracks);
   session.state.tracks.keys.pan = 0.42;
   const edited = structuredClone(session.state.tracks);
@@ -45,15 +45,15 @@ it('voice and direct tools keep notes, live edits and saved projects intact acro
   }
   const restored = new StudioSession();
   assert.equal(restored.importProjectJson(session.exportProjectJson()).ok, true);
-  assert.deepEqual(loopSong(restored.state), sections);
+  assert.deepEqual(StudioAudioEngine.loopSong(restored.state), sections);
   assert.deepEqual(restored.state.tracks, edited);
   assert.equal(session.undoStack.length, 1);
   bridge.quickControl('Back to the loop')();
-  assert.deepEqual(loopSong(session.state), []);
+  assert.deepEqual(StudioAudioEngine.loopSong(session.state), []);
   session.undo();
   assert.deepEqual(session.captureMusicalState(), original);
   assert.equal(executeDawTool(session, 'compose_set_arrangement', { fromLoop: true }).ok, true);
-  assert.deepEqual(loopSong(session.state), sections);
+  assert.deepEqual(StudioAudioEngine.loopSong(session.state), sections);
 });
 
 it('applies section levels to an independent gain stage and releases them in Loop', () => {
