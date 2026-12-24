@@ -664,7 +664,7 @@ async function ensureAudioUnlocked() {
     audioUnlocked = true;
     audioUnlockBtn.classList.add('hidden');
     if (state) audio.updateState(state);
-    renderTracks();
+    refreshMidiOutputs();
   } else if (audio.ctx?.state === 'suspended') {
     await audio.ctx.resume();
   }
@@ -676,20 +676,26 @@ document.addEventListener('click', () => {
   ensureAudioUnlocked().catch(() => {});
 }, { once: true, capture: true });
 
+function refreshMidiOutputs() {
+  midiSelect.value = audio.selectedMidiOutput ? 'midi:' + audio.selectedMidiOutput.id : audio.acoustic ? 'acoustic' : 'patches';
+  renderTracks();
+}
+
 function applySound() {
   const id = midiSelect.value;
   audio.selectMidiOutput(id.startsWith('midi:') ? id.slice(5) : '');
   audio.setAcoustic(id === 'acoustic');
-  renderTracks();
+  refreshMidiOutputs();
 }
 
 midiSelect.addEventListener('change', async () => {
   if (midiSelect.value !== 'devices') return applySound();
-  midiSelect.value = audio.selectedMidiOutput ? 'midi:' + audio.selectedMidiOutput.id : audio.acoustic ? 'acoustic' : 'patches';
+  refreshMidiOutputs();
   const outputs = await audio.listMidiOutputs();
   for (const option of [...midiSelect.options]) if (option.value.startsWith('midi:')) option.remove();
   for (const out of outputs) midiSelect.add(new Option('MIDI · ' + out.name, 'midi:' + out.id));
-  if (audio.selectedMidiOutput) midiSelect.value = 'midi:' + audio.selectedMidiOutput.id;
+  if (audio.selectedMidiOutput && !outputs.some(out => out.id === audio.selectedMidiOutput.id)) audio.selectMidiOutput('');
+  refreshMidiOutputs();
   interimCaption.textContent = outputs.length ? 'Choose a MIDI output from the sound menu.' : 'No MIDI outputs available.';
 });
 

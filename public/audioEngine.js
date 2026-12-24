@@ -147,10 +147,12 @@ export class StudioAudioEngine {
     }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    this.ctx = new AudioCtx();
-    this._setupMasterGraph(this.ctx);
-    this.sampleLoad = loadSamples(this.ctx, this.onSampleError);
-    this.samples = await this.sampleLoad;
+    const context = this.ctx = new AudioCtx();
+    this._setupMasterGraph(context);
+    this.sampleLoad = loadSamples(context, this.onSampleError);
+    const samples = await this.sampleLoad;
+    if (context !== this.ctx) return;
+    this.samples = samples;
 
     this.startTime = this.ctx.currentTime;
     this.nextStepTime = this.ctx.currentTime + 0.05;
