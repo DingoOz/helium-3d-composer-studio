@@ -316,6 +316,7 @@ export class StudioSession extends EventEmitter {
     return {
       ...this.state,
       elapsed: this.elapsedLabel(),
+      tempoKeepsNotes: true,
       history: this.getHistorySummary(),
       streamLog: this.streamLog.slice(-60),
     };
@@ -921,10 +922,15 @@ export class StudioSession extends EventEmitter {
       }
     }
     if (
-      (bpm || key || bars || typeof swing === 'number' || typeof humanize === 'number' || typeof drumFill === 'boolean') &&
+      (key || bars || typeof swing === 'number' || typeof humanize === 'number' || typeof drumFill === 'boolean') &&
       Object.keys(this.state.tracks).length > 0
     ) {
       this.regenerateDerivedTracks();
+    } else if (typeof bpm === 'number' && bpm >= 50 && bpm <= 200) {
+      // A tempo change rescales time. It must not recompose hand-edited parts.
+      for (const track of Object.values(this.state.tracks)) {
+        for (const note of track.notes || []) note.dur = formatDur(note.durationBeats, this.state.bpm);
+      }
     }
     this.refreshVisualEnergy();
     const intent = {

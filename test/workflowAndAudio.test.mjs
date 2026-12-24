@@ -76,6 +76,27 @@ describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Rol
     assert.ok(Math.abs(sent[1].time - sent[0].time - 125) < 0.001);
   });
 
+  it('changes tempo in one undo step without regenerating hand-edited tracks', () => {
+    const session = new StudioSession();
+    session.sessionControl({ playing: false });
+    session.ensureTrack('edited', { role: 'harmony', inst: 'organ' });
+    session.editTrackNotes({ track: 'edited', notes: [{ midi: 60, startBeat: 0.113, durationBeats: 0.55, velocity: 0.62 }] });
+    const original = session.captureMusicalState();
+    const undo = session.getHistorySummary().undoCount;
+    const snapshot = session.getSnapshot();
+    assert.equal(snapshot.tempoKeepsNotes, true);
+    executeDawTool(session, 'session_control', { bpm: 156 });
+    assert.equal(session.state.bpm, 156);
+    assert.equal(session.state.playing, false);
+    assert.equal(session.getHistorySummary().undoCount, undo + 1);
+    const [first] = original.tracks.edited.notes;
+    const [changed] = session.state.tracks.edited.notes;
+    assert.notEqual(first.dur, changed.dur);
+    assert.deepEqual(session.state.tracks.edited.notes, [{ ...first, dur: changed.dur }]);
+    session.undo();
+    assert.deepEqual(session.captureMusicalState(), original);
+  });
+
   it('#11: exports valid Standard MIDI File (Format 1) preserving tracks, tempo, and drum channel 10', () => {
     const session = new StudioSession();
     session.loadPreset('disco-d-minor');

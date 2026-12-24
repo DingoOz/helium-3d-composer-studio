@@ -97,6 +97,8 @@ Ollama does not listen to audio, so voice commands need local speech recognition
 
 ## Controls & Keyboard Shortcuts
 
+Drag **Tempo** to preview 50 to 200 BPM. Release to commit one undoable change. Arrow keys adjust one BPM at a time. The slider follows incoming tempo changes. Adjusting tempo leaves playback paused if it was paused and preserves note positions in beats.
+
 - Press **Space** or **M** once to listen, then speak naturally. Pause for about one second between ideas. The mic stays active between commands, including while the previous request is processing. Press the same key again to finish speaking and switch the mic off. Text fields accept spaces as usual.
 - **Escape** discards unfinished speech and queued commands. A request the server already received may still run. Closing the page or losing the studio connection releases the microphone. Listening requires a fresh gesture after reconnecting.
 - **Shift+Space** toggles playback independently of listening.
