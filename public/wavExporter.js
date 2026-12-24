@@ -166,7 +166,7 @@ export function audibleTracks(state) {
 
 export async function renderSessionOffline(
   state,
-  { onlyTrackName = null, loops = 1, vocalBuffer = null, vocalMeta = null, customDrumSamples = null, sampleRate = 44100 } = {},
+  { onlyTrackName = null, loops = 1, vocalBuffer = null, vocalMeta = null, customDrumSamples = null, sampleRate = 44100, acoustic = true } = {},
 ) {
   const bpm = Math.max(50, Math.min(200, Number(state?.bpm) || 122));
   const bars = Math.max(1, Number(state?.bars) || 4);
@@ -179,6 +179,7 @@ export async function renderSessionOffline(
   const offlineCtx = new OfflineCtx(2, totalSamples, sampleRate);
 
   const renderer = new StudioAudioEngine();
+  renderer.acoustic = acoustic;
   renderer.ctx = offlineCtx;
   renderer.samples = await loadSamples(offlineCtx);
   renderer.state = structuredClone(state);
@@ -233,6 +234,7 @@ export async function exportStereoWavMixdown(state, audioEngine, loops = 1) {
     vocalBuffer: await audioEngine?.prepareVocal?.(state) ?? audioEngine?.vocalBuffer ?? null,
     vocalMeta: audioEngine?.vocalMeta || null,
     customDrumSamples: audioEngine?.customDrumSamples || null,
+    acoustic: audioEngine?.acoustic ?? true,
   });
   const wavBytes = encodeAudioBufferToWav(rendered);
   const slug = `${state.session || 'studio'}-${state.style || 'jam'}`
@@ -257,6 +259,7 @@ export async function exportIndividualStemsZip(state, audioEngine, loops = 1) {
       vocalBuffer: await audioEngine?.prepareVocal?.(state) ?? audioEngine?.vocalBuffer ?? null,
       vocalMeta: audioEngine?.vocalMeta || null,
       customDrumSamples: audioEngine?.customDrumSamples || null,
+      acoustic: audioEngine?.acoustic ?? true,
     });
     files.push({
       name: `${track.name}.wav`,

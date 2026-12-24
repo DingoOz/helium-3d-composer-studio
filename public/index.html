@@ -61,8 +61,10 @@
               <option value="gemini-helium-high">Helium High</option>
               <option value="gemini-helium-xhigh">Helium XHigh</option>
             </select>
-            <select id="midi-select" class="pill-select" title="Optional Web MIDI output to external DAW">
-              <option value="">MIDI Out: Built-in</option>
+            <select id="midi-select" class="pill-select" aria-label="Playback sound" title="Acoustic uses recorded instruments. Track sounds restores the saved patches and effects.">
+              <option value="acoustic">Acoustic</option>
+              <option value="patches">Track sounds</option>
+              <option value="devices">Find MIDI outputs…</option>
             </select>
             <button id="btn-json" class="pill-btn active" title="Toggle JSON_STREAM log (J)">Log</button>
             <button id="btn-project" class="pill-btn" title="Full-screen Projection Mode (F)">Project</button>

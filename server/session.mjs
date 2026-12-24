@@ -632,7 +632,9 @@ export class StudioSession extends EventEmitter {
       inst: instrument,
       gain: 0.85,
       midiChannel: 2,
-      fx: { filterCutoff: 1400, resonance: 4.5, reverb: 0.06, delay: 0.05, drive: 0.18 },
+      fx: instrument === 'upright_bass'
+        ? { filterCutoff: 6800, resonance: 0.6, reverb: 0.07, delay: 0, chorus: 0, drive: 0.01, attack: 0.003, release: 0.15 }
+        : { filterCutoff: 1400, resonance: 4.5, reverb: 0.06, delay: 0.05, drive: 0.18 },
     });
     tr.inst = instrument;
     tr.muted = false;
@@ -807,7 +809,7 @@ export class StudioSession extends EventEmitter {
   transcribeVocalMelody({
     notes = [],
     track = 'topLine',
-    instrument = 'lead_synth',
+    instrument = 'grand_piano',
     snapToKey = true,
   } = {}) {
     this.pushHistory(`Transcribe melody (${track})`);
@@ -821,10 +823,10 @@ export class StudioSession extends EventEmitter {
     const tr = this.ensureTrack(track, {
       role: 'lead',
       inst: instrument,
-      gain: 0.78,
-      pan: -0.1,
+      gain: 0.72,
+      pan: 0,
       midiChannel: 4,
-      fx: { filterCutoff: 6200, reverb: 0.42, delay: 0.34, chorus: 0.35, attack: 0.02, release: 0.35 },
+      fx: { filterCutoff: 8200, reverb: 0.16, delay: 0.02, chorus: 0, attack: 0.004, release: 0.23 },
     });
     tr.inst = instrument;
     tr.muted = false;

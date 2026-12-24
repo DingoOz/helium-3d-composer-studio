@@ -2,7 +2,7 @@
 // Reusable Track Sub-Busses + Voice Pooling + Sidechain/EQ/Chorus/Saturation +
 // Sample-Backed Drum Kits + Live Vocal Audio Loop & FX Rack for Helium · 3D Composer Studio
 
-import { loadSamples, playRecording } from './sampleBank.js';
+import { loadSamples, playRecording, recordingFx } from './sampleBank.js';
 
 function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -102,6 +102,7 @@ export class StudioAudioEngine {
     // Optional user-dropped drum WAV samples (#9)
     this.customDrumSamples = new Map();
     this.samples = new Map();
+    this.acoustic = true;
     this.sampleTurns = new Map();
 
     // Live vocal audio buffer & FX state (#10)
@@ -130,6 +131,11 @@ export class StudioAudioEngine {
     // Optional Web MIDI Out
     this.midiAccess = null;
     this.selectedMidiOutput = null;
+  }
+
+  setAcoustic(enabled) {
+    this.acoustic = Boolean(enabled);
+    this._syncAllTrackBusses();
   }
 
   async init() {
@@ -601,7 +607,7 @@ export class StudioAudioEngine {
   _updateTrackBusParams(bus, track) {
     if (!this.ctx || !bus || !track) return;
     const now = this.ctx.currentTime;
-    const fx = track.fx || {};
+    const fx = recordingFx(track, this.acoustic);
     const anySolo = Object.values(this.state?.tracks || {}).some((t) => t.solo);
     const silenced = Boolean(track.muted) || (anySolo && !track.solo);
     const targetGain = silenced ? 0.0001 : Math.max(0.0001, Math.min(1.25, track.gain ?? 0.75));
@@ -640,7 +646,8 @@ export class StudioAudioEngine {
     const releaseSec = Math.min(0.32, (60 / Math.max(50, bpm)) * 0.42);
     for (const [name, track] of Object.entries(this.state.tracks)) {
       if (track.role === 'drums' || track.inst === 'disco_drums') continue;
-      const depth = Math.max(0, Math.min(0.92, Number(track.fx?.sidechain) || 0));
+      const depth = Math.max(0, Math.min(0.92, Number(track.fx?.sidechain) || 0)) *
+        (this.acoustic && track.role !== 'vocals' ? 0.1 : 1);
       if (depth < 0.03) continue;
       const bus = this.trackBusses.get(name);
       if (!bus) continue;
@@ -997,7 +1004,7 @@ export class StudioAudioEngine {
       addOsc(carrier, stopAt + 0.12);
       addOsc(mod, stopAt + 0.12);
       addOsc(warmBody, stopAt + 0.12);
-    } else if (inst === 'disco_strings') {
+    } else if (inst === 'disco_strings' || inst === 'studio_strings') {
       // Brassy/lush multi-saw detuned disco string ensemble (#9)
       [-14, -5, 5, 14].forEach((det) => {
         const osc = this.ctx.createOscillator();
@@ -1066,7 +1073,7 @@ export class StudioAudioEngine {
       out.gain.exponentialRampToValueAtTime(0.0001, time + durSec + 0.09);
       addOsc(osc1);
       addOsc(osc2);
-    } else if (inst === 'disco_bass' || inst === 'synth_bass' || inst === 'acid_bass') {
+    } else if (inst === 'disco_bass' || inst === 'synth_bass' || inst === 'acid_bass' || inst === 'upright_bass') {
       const osc1 = this.ctx.createOscillator();
       const osc2 = this.ctx.createOscillator();
       osc1.type = 'sawtooth';

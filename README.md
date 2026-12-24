@@ -23,7 +23,9 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
 
 ## Recorded instruments
 
-The built-in player and WAV exports use 81 [CC0 recordings](public/samples/README.md) stored locally. A dropped drum WAV takes priority. Electronic kicks retain their synth body. With quick voice enabled, say “Add piano”, “Add guitar” or “Add strings” to control separate parts. The Mixer instrument selector changes a harmony track's sound without replacing its notes. If a bank fails to decode the synth stays available.
+**Acoustic** uses 105 local [CC0 recordings](public/samples/README.md) for playback, WAV and stems. It plays recorded drums even for a 909 kit, maps older bass parts to alternating upright plucks, maps arpeggios to nylon guitar and uses piano for new hummed leads. The player reduces heavy effects and slightly spreads chord attacks. Notes and saved patches stay intact. A dropped drum WAV still takes priority. A failed bank shows a synth fallback on its track.
+
+Choose **Track sounds** for the original patches, effects and electronic kick layers. Select a sound in the Mixer for bass, harmony, lead or arpeggio tracks. Selecting a synth there switches to Track sounds. Use **Find MIDI outputs** to connect external gear. With quick voice enabled, try “Add piano”, “Add guitar”, “Add strings” or “Add upright bass”.
 
 ## Perform a loop
 

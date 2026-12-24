@@ -1,7 +1,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { banks, sampleRegion, playRecording, loadSamples } from '../public/sampleBank.js';
+import { banks, slotCount, sampleRegion, playRecording, loadSamples, recordingBank, recordingFx } from '../public/sampleBank.js';
 import { AgyBridge } from '../server/agyBridge.mjs';
 import { StudioSession } from '../server/session.mjs';
 
@@ -12,7 +12,7 @@ it('ships complete 32 kHz CC0 banks with all referenced slots', () => {
     const format = file.readBigUInt64BE(18);
     assert.equal(Number(format >> 44n), 32000);
     const frames = Number(format & 0xfffffffffn);
-    const slots = spec.count || spec.roots.length * (spec.layers || 1);
+    const slots = slotCount(spec);
     assert.equal(frames, Math.round(slots * spec.seconds * 32000));
     const offsets = new Set();
     for (let key = 24; key <= 103; key++) {
@@ -37,6 +37,34 @@ it('selects roots, dynamics and alternating takes without remapping unknown drum
   assert.equal(playRecording(engine, {role: 'drums'}, 36, 0.6), false);
 });
 
+it('routes legacy parts to recordings without editing the saved instruments or effects', () => {
+  for (const [role, inst, bank] of [
+    ['bass', 'disco_bass', 'upright'], ['harmony', 'disco_strings', 'strings'],
+    ['arp', 'sparkle_arp', 'guitar'], ['lead', 'lead_synth', 'piano'],
+    ['drums', 'disco_drums', 'drums'], ['vocals', 'vocals', null],
+  ]) {
+    const track = Object.freeze({ role, inst, fx: Object.freeze({ drive: 0.5, delay: 0.5 }) });
+    assert.equal(recordingBank(track), bank);
+    assert.equal(recordingFx(track, false), track.fx);
+    if (bank) assert.ok(recordingFx(track, true).drive < 0.04);
+  }
+  assert.equal(recordingBank({ role: 'arp', inst: 'sparkle_arp' }, false), null);
+});
+
+it('uses just the recorded kick in Acoustic and preserves the electronic layer in Track sounds', () => {
+  const drum = { role: 'drums', fx: { drumKit: '909' } };
+  const src = { playbackRate: {}, connect() {}, start() {}, stop() {} };
+  const engine = {
+    acoustic: true, samples: new Map([['drums', {}]]), customDrumSamples: new Map(), sampleTurns: new Map(),
+    ctx: { createBufferSource: () => src, createGain: () => ({ gain: { setValueAtTime() {} }, connect() {} }) },
+    _registerVoice() {},
+  };
+  assert.equal(playRecording(engine, drum, 36, 0.8, 0, 0.25, {}), true);
+  assert.equal(src.buffer, engine.samples.get('drums'));
+  engine.acoustic = false;
+  assert.equal(playRecording(engine, drum, 36, 0.8, 0, 0.25, {}), false);
+});
+
 it('retries failed downloads and shares decoded data across contexts', async (t) => {
   const ctx = { decodeAudioData: async (buffer) => buffer };
   let guitarAttempts = 0;
@@ -44,14 +72,55 @@ it('retries failed downloads and shares decoded data across contexts', async (t)
     const name = url.pathname.split('/').pop().split('.')[0];
     const spec = banks[name];
     if (name === 'guitar' && ++guitarAttempts === 1) return { ok: false, status: 404 };
-    const slots = spec.count || spec.roots.length * (spec.layers || 1);
+    const slots = slotCount(spec);
     return { ok: true, arrayBuffer: async () => ({duration: spec.seconds * slots}) };
   });
   const errors = [];
-  assert.equal((await loadSamples(ctx, e => errors.push(e))).size, 3);
+  const count = Object.keys(banks).length;
+  assert.equal((await loadSamples(ctx, e => errors.push(e))).size, count - 1);
   assert.equal(errors.length, 1);
-  assert.equal((await loadSamples(ctx)).size, 4);
-  assert.equal(mock.mock.callCount(), 5);
+  assert.equal((await loadSamples(ctx)).size, count);
+  assert.equal(mock.mock.callCount(), count + 1);
+});
+
+it('chooses two alternating plucks for each upright bass root', () => {
+  for (const [i, key] of banks.upright.roots.entries()) {
+    const a = sampleRegion('upright', key, 0.8, 0);
+    const b = sampleRegion('upright', key, 0.8, 1);
+    assert.equal(a.rate, 1);
+    assert.equal(a.offset, i * 2 * banks.upright.seconds);
+    assert.equal(b.offset, (i * 2 + 1) * banks.upright.seconds);
+    assert.deepEqual(sampleRegion('upright', key, 0.35, 2), a);
+  }
+  assert.equal(sampleRegion('upright', 46, 0.65).rate, 2 ** (1 / 12));
+});
+
+it('recognizes upright bass locally and retains an existing synth on generic requests', () => {
+  const session = new StudioSession();
+  const bridge = new AgyBridge(session);
+  for (const request of ['Add bass', 'Add an upright bass.', 'Play acoustic bass', 'Bring in a double bass']) {
+    bridge.quickControl(request)();
+    assert.equal(session.state.tracks.bass.inst, 'upright_bass');
+    assert.equal(session.state.tracks.bass.role, 'bass');
+  }
+  bridge.quickControl('Add synth bass')();
+  bridge.quickControl('Add a bass line')();
+  assert.equal(session.state.tracks.bass.inst, 'synth_bass');
+  assert.equal(bridge.quickControl('Add bass and piano'), null);
+});
+
+it('uses a dry piano for new hummed leads and respects explicit patch choices', () => {
+  const session = new StudioSession();
+  const notes = [{ midi: 60, startBeat: 0, durationBeats: 0.5, velocity: 0.62 }];
+  session.transcribeVocalMelody({ notes, snapToKey: false });
+  const lead = session.state.tracks.topLine;
+  assert.equal(lead.inst, 'grand_piano');
+  assert.equal(lead.fx.chorus, 0);
+  assert.ok(lead.fx.delay < 0.05);
+  const before = structuredClone(lead.notes);
+  session.setPatch({ track: 'topLine', instrument: 'nylon_guitar' });
+  assert.equal(lead.inst, 'nylon_guitar');
+  assert.deepEqual(lead.notes, before);
 });
 
 it('keeps separately requested recorded instruments independently editable', () => {
