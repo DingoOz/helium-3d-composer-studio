@@ -57,10 +57,10 @@ session.enableAutoSave(AUTOSAVE_FILE);
 if (!process.env.HELIUM_NO_AUTOSAVE_RESTORE) {
   if (fs.existsSync(AUTOSAVE_FILE)) {
     session.restoreAutoSave(AUTOSAVE_FILE);
-  } else {
-    session.loadPreset('afterhours-techno');
   }
 }
+// Opening a page or enabling the microphone must never start a saved song.
+session.state.playing = false;
 const agyBridge = new AgyBridge(session, {
   cwd: ROOT_DIR,
   model: DEFAULT_MODEL,
@@ -326,6 +326,7 @@ const server = http.createServer(async (req, res) => {
             }
             const promptRes = await agyBridge.sendVoicePrompt(localRes.text, {
               quickVoice: localCfg.quickVoice === true || url.searchParams.get('performance') === '1',
+              openingRevision: url.searchParams.has('opening') ? Number(url.searchParams.get('opening')) : undefined,
               source: `local_stt:${localRes.backend}`,
               micEntry,
             });
@@ -464,6 +465,7 @@ wss.on('connection', (ws) => {
       try {
         const res = await agyBridge.sendVoicePrompt(transcript, {
           source: msg.source || 'voice_engine',
+          openingRevision: msg.openingRevision,
           humNotes: msg.humNotes || null,
           quickVoice: msg.performance === true || localCfg.quickVoice === true,
         });

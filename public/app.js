@@ -560,6 +560,35 @@ let setupDismissed = false;
 let liveToolSteps = [];
 
 let state = null;
+let choosingInstrument = true;
+const starter = document.getElementById('starter');
+const resumeProject = document.getElementById('resume-project');
+const starterSaved = document.getElementById('starter-saved');
+
+function syncPlayback() {
+  if (!state) return;
+  const count = Object.keys(state.tracks || {}).length;
+  starterSaved.hidden = !count;
+  resumeProject.textContent = 'Resume ' + state.style + ' · ' + state.bpm + ' BPM';
+  document.body.classList.toggle('choosing-instrument', choosingInstrument);
+  // A second tab may have a song running. Never pause that client or let
+  // its song leak into a new tab on the first click or mic permission.
+  audio.updateState(choosingInstrument ? { ...state, playing: false, tracks: {} } : state);
+  renderSessionHeader();
+}
+
+function enterProject() {
+  choosingInstrument = false;
+  syncPlayback();
+}
+
+starter.addEventListener('click', async (e) => {
+  const button = e.target.closest('button');
+  if (!button || !state || ws?.readyState !== WebSocket.OPEN) return;
+  await ensureAudioUnlocked();
+  const transcript = button === resumeProject ? 'Resume project' : 'Add ' + button.dataset.first;
+  sendWs({ type: 'voice_prompt', transcript, source: 'starter' });
+});
 let audioUnlocked = false;
 const bootTime = performance.now();
 
@@ -653,7 +682,7 @@ async function ensureAudioUnlocked() {
     await audio.init();
     audioUnlocked = true;
     audioUnlockBtn.classList.add('hidden');
-    if (state) audio.updateState(state);
+    if (state) syncPlayback();
     refreshMidiOutputs();
   } else if (audio.ctx?.state === 'suspended') {
     await audio.ctx.resume();
@@ -683,6 +712,7 @@ midiSelect.addEventListener('change', () => {
 
 let replyTimer;
 function showCommandReply(data) {
+  if (choosingInstrument && (data?.started || (data?.status === 'Applied' && data.started !== false))) enterProject();
   const response = String(data?.response || '').trim();
   const transcript = String(data?.transcript || '').trim();
   // Local transcription can return only sound labels instead of spoken words.
@@ -752,10 +782,9 @@ function connectWs() {
       }
       if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
-      audio.updateState(state);
+      syncPlayback();
       visualizer?.updateVisualState(state.visuals);
       syncVisualsPanel(state.visuals);
-      renderSessionHeader();
       renderHistoryControls();
       renderTracks();
       drawer.updateState(state);
@@ -808,7 +837,12 @@ function connectWs() {
 
 const performanceStudio = initPerformance(audio, sendWs, () => state, updateStatusPill);
 function sendWs(payload) {
-  if (payload.type === 'voice_prompt') payload.performance = performanceStudio.enabled;
+  if (payload.type === 'voice_prompt') {
+    payload.performance = performanceStudio.enabled;
+    if (choosingInstrument && !payload.humNotes && payload.source !== 'tutorial') {
+      payload.openingRevision = state?.editRevision;
+    } else if (choosingInstrument) enterProject();
+  }
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload));
   }
@@ -833,8 +867,10 @@ function renderSessionHeader() {
   if (!state) return;
   const chords = (state.progression || []).map((p) => p.chord).join(' → ') || 'empty';
   sessionBadge.textContent = `${state.session} · ${state.bpm} BPM · ${state.style}`;
-  btnPlay.textContent = state.playing ? '▶ Playing' : '⏸ Paused';
-  btnPlay.classList.toggle('active', Boolean(state.playing));
+  const audible = !choosingInstrument && state.playing;
+  btnPlay.textContent = audible ? '▶ Playing' : 'Play';
+  btnPlay.classList.toggle('active', Boolean(audible));
+  btnPlay.disabled = choosingInstrument && !Object.keys(state.tracks || {}).length;
 
   if (state.agyStatus?.model && modelSelect.value !== state.agyStatus.model) {
     modelSelect.value = state.agyStatus.model;
@@ -1184,7 +1220,8 @@ const ears = new StudioEars({
     renderVoiceBar();
   },
   onVoiceAudio: async (blob, durationMs, signal) => {
-    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}&performance=${Number(performanceStudio.enabled)}`, {
+    const opening = choosingInstrument && state ? '&opening=' + state.editRevision : '';
+    const resp = await fetch(`/api/voice-audio?durationMs=${encodeURIComponent(durationMs)}&performance=${Number(performanceStudio.enabled)}${opening}`, {
       method: 'POST',
       headers: { 'Content-Type': blob.type },
       body: blob,
@@ -1471,6 +1508,7 @@ btnVocal.addEventListener('click', async () => {
     if (request.signal.aborted) return;
     await ears.prepareVocalStream(request.signal);
     if (request.signal.aborted) return;
+    if (choosingInstrument) enterProject();
     if (!state?.playing) {
       sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
     }
@@ -1511,7 +1549,8 @@ presetSelect.addEventListener('change', async () => {
   if (!id) return;
   await ensureAudioUnlocked();
   try {
-    await fetch(`/api/presets/${encodeURIComponent(id)}`, { method: 'POST' });
+    const res = await fetch(`/api/presets/${encodeURIComponent(id)}`, { method: 'POST' });
+    if (res.ok) enterProject();
   } finally {
     presetSelect.value = '';
   }
@@ -1576,6 +1615,7 @@ projectFileInput.addEventListener('change', async () => {
       body: text,
     });
     const res = await resp.json();
+    if (res.ok) enterProject();
     interimCaption.textContent = res.ok
       ? `📂 Loaded project: ${res.session} (${res.bpm} BPM)`
       : `Import error: ${res.error}`;
@@ -1826,6 +1866,7 @@ document.querySelectorAll('.chip').forEach((chip) => {
 });
 
 btnPlay.addEventListener('click', async () => {
+  if (choosingInstrument) return resumeProject.click();
   await ensureAudioUnlocked();
   sendWs({
     type: 'direct_tool',
@@ -1866,6 +1907,10 @@ takesSelect.addEventListener('change', async () => {
   if (!name) return;
   await ensureAudioUnlocked();
   sendWs({ type: 'direct_tool', tool: 'session_restore_take', args: { name } });
+  if (choosingInstrument) {
+    choosingInstrument = false;
+    sendWs({ type: 'direct_tool', tool: 'session_control', args: { playing: true } });
+  }
   takesSelect.value = '';
 });
 
@@ -1886,7 +1931,8 @@ statusPill.addEventListener('click', toggleProjectionMode);
 
 btnClear.addEventListener('click', () => {
   cancelVocalCountIn();
-  sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true } });
+  choosingInstrument = true;
+  sendWs({ type: 'direct_tool', tool: 'session_control', args: { clearAll: true, playing: false } });
 });
 
 modelSelect.addEventListener('change', () => {
