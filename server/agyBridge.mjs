@@ -509,6 +509,22 @@ export class AgyBridge {
       return edit(() => this.session.setPatch({ track: matches[0], muted }),
         `${muted ? 'Muted' : 'Unmuted'} ${mute[2]}.`);
     }
+    const part = /^(mute|unmute) (?:the )?(piano|guitar|strings)$/.exec(command);
+    if (part && tracks[part[2]]?.role === 'harmony') {
+      return edit(() => this.session.setPatch({ track: part[2], muted: part[1] === 'mute' }),
+        (part[1] === 'mute' ? 'Muted ' : 'Unmuted ') + part[2] + '.');
+    }
+    const acoustic = /^(add|bring in|play|switch(?: the chords)? to) (?:a |an |some |the )?(?:grand |acoustic |nylon |studio )?(piano|guitar|strings)$/.exec(command);
+    if (acoustic) {
+      const name = acoustic[2];
+      const instrument = { piano: 'grand_piano', guitar: 'nylon_guitar', strings: 'studio_strings' }[name];
+      if (acoustic[1].startsWith('switch')) {
+        if (tracks.harmony?.role !== 'harmony') return null;
+        return edit(() => this.session.setPatch({ track: 'harmony', instrument }), 'Chords on ' + name + '.');
+      }
+      if (tracks[name] && tracks[name].role !== 'harmony') return null;
+      return edit(() => this.session.generateHarmony({ track: name, instrument }), 'Added ' + name + '.');
+    }
     const vocal = /^(dry|tune|harmony|vocoder) vocals?$/.exec(command);
     if (vocal) return edit(() => this.session.setPatch({
       track: 'vocals', fx: { vocalMode: vocal[1] },

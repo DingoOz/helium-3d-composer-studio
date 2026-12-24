@@ -21,6 +21,10 @@ A live voice- and hum-driven DAW + projected 3D neon visualizer inspired by [Goo
     - **Hum melody** uses autocorrelation to detect pitches and transcribe them onto `topLine`.
     - **Record loop** captures a vocal take for local playback in the recording tab.
 
+## Recorded instruments
+
+The built-in player and WAV exports use 81 [CC0 recordings](public/samples/README.md) stored locally. A dropped drum WAV takes priority. Electronic kicks retain their synth body. With quick voice enabled, say “Add piano”, “Add guitar” or “Add strings” to control separate parts. The Mixer instrument selector changes a harmony track's sound without replacing its notes. If a bank fails to decode the synth stays available.
+
 ## Perform a loop
 
 Click **Perform** or choose **Continue Offline** during setup. The transport and projects are shared with the regular studio. Quick commands run locally when the composer queue is idle. Other requests still use the configured composer. For local speech recognition, choose **Local Fast STT Only** and set up a supported recognizer. Auto mode can send audio to the native provider.

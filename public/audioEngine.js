@@ -2,6 +2,8 @@
 // Reusable Track Sub-Busses + Voice Pooling + Sidechain/EQ/Chorus/Saturation +
 // Sample-Backed Drum Kits + Live Vocal Audio Loop & FX Rack for Helium · 3D Composer Studio
 
+import { loadSamples, playRecording } from './sampleBank.js';
+
 function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
@@ -99,6 +101,8 @@ export class StudioAudioEngine {
 
     // Optional user-dropped drum WAV samples (#9)
     this.customDrumSamples = new Map();
+    this.samples = new Map();
+    this.sampleTurns = new Map();
 
     // Live vocal audio buffer & FX state (#10)
     this.vocalBuffer = null;
@@ -133,12 +137,14 @@ export class StudioAudioEngine {
       if (this.ctx.state === 'suspended') {
         await this.ctx.resume();
       }
-      return;
+      return this.sampleLoad;
     }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AudioCtx();
     this._setupMasterGraph(this.ctx);
+    this.sampleLoad = loadSamples(this.ctx, this.onSampleError);
+    this.samples = await this.sampleLoad;
 
     this.startTime = this.ctx.currentTime;
     this.nextStepTime = this.ctx.currentTime + 0.05;
@@ -903,9 +909,13 @@ export class StudioAudioEngine {
       if (note.midi === 36) {
         this._triggerSidechainDuck(time, bpm);
       }
-      this._triggerDrum(note.midi, time, vel, track, bus);
+      if (!playRecording(this, track, note.midi, vel, time, durSec, bus)) {
+        this._triggerDrum(note.midi, time, vel, track, bus);
+      }
       return;
     }
+
+    if (playRecording(this, track, note.midi, vel, time, durSec, bus)) return;
 
     const out = this.ctx.createGain();
     out.gain.setValueAtTime(0.0001, time);

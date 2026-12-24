@@ -1,6 +1,7 @@
 // Faster-than-realtime OfflineAudioContext Stereo WAV Mixdown + Individual Stems (.zip)
 // + Standard MIDI (.mid) Export helper for Helium · 3D Composer Studio (#11)
 import { StudioAudioEngine } from './audioEngine.js';
+import { loadSamples } from './sampleBank.js';
 
 export function encodeAudioBufferToWav(audioBuffer) {
   const numChannels = Math.min(2, audioBuffer.numberOfChannels || 2);
@@ -179,6 +180,7 @@ export async function renderSessionOffline(
 
   const renderer = new StudioAudioEngine();
   renderer.ctx = offlineCtx;
+  renderer.samples = await loadSamples(offlineCtx);
   renderer.state = structuredClone(state);
   if (customDrumSamples) {
     renderer.customDrumSamples = new Map(customDrumSamples);

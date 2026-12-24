@@ -648,6 +648,11 @@ const audio = new StudioAudioEngine({
   },
 });
 
+audio.onSampleError = (message) => {
+  interimCaption.textContent = message;
+  console.warn(message);
+};
+
 async function ensureAudioUnlocked() {
   if (!audioUnlocked) {
     await audio.init();

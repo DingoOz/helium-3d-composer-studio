@@ -262,6 +262,20 @@ export class StudioDrawer {
         </label>
       `;
 
+      if (tr.role === 'harmony') {
+        const select = document.createElement('select');
+        select.className = 'mixer-inst';
+        select.setAttribute('aria-label', 'Instrument for ' + tr.name);
+        const patches = ['grand_piano', 'nylon_guitar', 'studio_strings', 'organ', 'juno_pad', 'fm_rhodes', 'warm_pad'];
+        for (const name of new Set([tr.inst, ...patches])) {
+          select.add(new Option(name.replaceAll('_', ' '), name));
+        }
+        select.value = tr.inst;
+        select.addEventListener('change', () => {
+          this.onDirectTool('compose_set_patch', { track: tr.name, instrument: select.value });
+        });
+        strip.querySelector('.mixer-inst').replaceWith(select);
+      }
       strip.querySelector('.ms-btn.mute').addEventListener('click', () => {
         this.onDirectTool('compose_set_patch', { track: tr.name, muted: !tr.muted });
       });

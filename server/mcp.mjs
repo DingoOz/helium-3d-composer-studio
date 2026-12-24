@@ -25,7 +25,7 @@ export const DAW_TOOLS = [
       properties: {
         instrument: {
           type: 'string',
-          enum: ['disco_piano', 'organ', 'electric_piano', 'fm_rhodes', 'disco_strings', 'juno_pad', 'warm_pad'],
+          enum: ['disco_piano', 'grand_piano', 'nylon_guitar', 'studio_strings', 'organ', 'electric_piano', 'fm_rhodes', 'disco_strings', 'juno_pad', 'warm_pad'],
           description: 'Synth patch for the chords (default: disco_piano).',
         },
         track: {
@@ -205,6 +205,9 @@ export const DAW_TOOLS = [
           type: 'string',
           enum: [
             'disco_piano',
+            'grand_piano',
+            'nylon_guitar',
+            'studio_strings',
             'organ',
             'electric_piano',
             'fm_rhodes',
