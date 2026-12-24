@@ -67,11 +67,15 @@ On a trusted host, add `"allowDawTools": true` to the existing JSON object in th
 
 ### Faster replies from `agy`
 
-By default, each request makes an MCP tool call and then waits for a written reply. To shorten that, add `"fastPath": true` to the host's local `.studio-config.json` and restart. A second `agy` process then answers with one-line commands, and the studio applies each one as soon as its line arrives. Requests that need something else, such as editing single notes, still go through MCP, and so do native audio clips and hummed melodies.
+By default, composer requests make an MCP tool call and then wait for a written reply. To shorten that, add `"fastPath": true` to the host's local `.studio-config.json` and restart. A second `agy` process then answers with one-line commands, and the studio applies each one as soon as its line arrives. Requests such as editing single notes and native audio clips still go through MCP. Hum capture sends the detected notes directly to the studio.
 
 These commands run inside the studio, so they do not need `allowDawTools`. Turning on `fastPath` is what lets the model change the session. Setup cannot turn it on, and it does not apply to Ollama.
 
 ### Local speech recognition
+
+Hands-free mode runs [Silero VAD](https://github.com/snakers4/silero-vad) in the browser using a single WebAssembly thread. The studio serves the model and runtime locally on first use. Sustained speech starts a command. Isolated sounds and filler-only results such as “Mm.” stay out of the command display. If model loading fails, the microphone falls back to level detection. Hold Space for manual capture. These checks do not change which transcription provider receives a submitted command.
+
+**Hum** uses the selected mic and follows the transport position, loudness and phrasing of the performance. It tolerates brief dropouts and octave errors. Finishing the capture sends the detected notes directly to the studio with key snapping off. Replacing an existing lead saves the previous project as a take.
 
 For a studio with open speakers, add `"defaultMicMode": "natural"` to the host's local `.studio-config.json` and restart Helium. This enables echo cancellation for browsers without a saved mic mode. Use `filtered` for noise suppression and automatic gain as well, or `direct` for headphones (the default). Each browser still chooses its own input device and can override the mode in Microphone Settings.
 

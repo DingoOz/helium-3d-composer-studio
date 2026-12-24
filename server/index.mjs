@@ -30,6 +30,12 @@ const VOICE_TMP_DIR = path.join(ROOT_DIR, '.voice_tmp');
 const SESSIONS_DIR = path.join(ROOT_DIR, '.studio-sessions');
 const AUTOSAVE_FILE = path.join(SESSIONS_DIR, 'latest.helium.json');
 const THREE_BUILD_DIR = path.join(ROOT_DIR, 'node_modules', 'three', 'build');
+// Keep the detector entirely local. Only these three package assets are public.
+const VOICE_ASSETS = new Map([
+  ['/vendor/ort.wasm.bundle.min.mjs', 'onnxruntime-web/dist/ort.wasm.bundle.min.mjs'],
+  ['/vendor/ort-wasm-simd-threaded.wasm', 'onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'],
+  ['/vendor/silero_vad_v6.onnx', '@ricky0123/vad-web/dist/silero_vad_v6.onnx'],
+]);
 
 fs.mkdirSync(VOICE_TMP_DIR, { recursive: true });
 fs.mkdirSync(SESSIONS_DIR, { recursive: true });
@@ -46,6 +52,7 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
@@ -400,6 +407,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 3. Serve bundled Three.js module cleanly without CDN dependency
+  if (VOICE_ASSETS.has(url.pathname)) {
+    serveFile(res, path.join(ROOT_DIR, 'node_modules', VOICE_ASSETS.get(url.pathname)));
+    return;
+  }
   if (url.pathname === '/vendor/three.module.js') {
     serveFile(res, path.join(THREE_BUILD_DIR, 'three.module.js'));
     return;
@@ -446,7 +457,7 @@ session.on('export_request', (reqInfo) => broadcast({ type: 'export_request', da
 
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify({
-    type: 'state', data: session.getSnapshot(),
+    type: 'state', data: session.getSnapshot(), preserveHumTiming: true,
     defaultMicMode: localCfg.defaultMicMode, quickVoice: localCfg.quickVoice,
   }));
 

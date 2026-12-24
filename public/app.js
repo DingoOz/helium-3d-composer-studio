@@ -2,7 +2,7 @@
 import { initPerformance } from './performance.js';
 import { StudioAudioEngine } from './audioEngine.js';
 import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
-import { StudioEars, canUseLocalVoice } from './ears.js';
+import { StudioEars, canUseLocalVoice, isNonverbalTranscript } from './ears.js';
 import { StudioDrawer } from './studioDrawer.js';
 import { StudioTutorials } from './tutorials.js';
 import {
@@ -240,7 +240,7 @@ const voiceUi = {
 function scheduleVoiceIdleHide(delayMs = 10000) {
   clearTimeout(voiceUi.hideTimer);
   voiceUi.hideTimer = setTimeout(() => {
-    if (!ears.speechActive && !voiceUi.uploading && !voiceUi.transcribing && !voiceUi.composing && !state?.agyStatus?.thinking) {
+    if (!voiceUi.speaking && !voiceUi.uploading && !voiceUi.transcribing && !voiceUi.composing && !state?.agyStatus?.thinking) {
       voiceUi.heard = '';
       voiceUi.outcome = '';
       voiceUi.outcomeKind = '';
@@ -320,14 +320,14 @@ function renderVoiceBar() {
 
   // Transcript / guidance text
   let heardText = hold ? 'Release Space when finished speaking' : voiceUi.heard;
-  if (!hold && busyTranscribing) {
-    heardText = voiceUi.lastTranscript ? `Last heard “${voiceUi.lastTranscript}”` : 'Listening for words…';
+  if (!hold && active && voiceUi.speaking) {
+    heardText = 'Pause to send or press Enter now';
+  } else if (!hold && busyTranscribing) {
+    heardText = 'Listening for words…';
   } else if (!heardText && active && !voiceUi.outcome) {
     heardText = voiceUi.deadMic
       ? 'Check your selected microphone or OS input mute.'
-      : voiceUi.speaking
-        ? 'Pause to send or press Enter now'
-        : 'Speak a command (or hold Space for uninterrupted Push-to-Talk)';
+      : 'Speak a command or hold Space for push-to-talk';
   }
   if (voiceHeard.textContent !== heardText) {
     voiceHeard.textContent = heardText;
@@ -389,6 +389,7 @@ function displayVoiceStatus(speaking, pending, meter = null) {
   }
   if (speaking && ears.speechActive) {
     clearTimeout(voiceUi.hideTimer);
+    voiceUi.heard = '';
     voiceUi.outcome = '';
     voiceUi.outcomeKind = '';
     voiceUi.canUndo = false;
@@ -397,25 +398,27 @@ function displayVoiceStatus(speaking, pending, meter = null) {
   renderVoiceBar();
 }
 
-function displayTranscript(text) {
-  if (!text) return;
-  const noise = /^(?:\([^()]+\)\s*)+$/.test(text);
-  clearTimeout(voiceUi.hideTimer);
-  if (noise) {
-    voiceUi.heard = 'No words detected — try speaking closer or switching mic.';
-    voiceUi.outcome = '';
-    voiceUi.outcomeKind = 'warn';
-    voiceUi.showMicPick = true;
-  } else {
-    voiceUi.heard = `“${text}”`;
-    voiceUi.lastTranscript = text;
-    voiceUi.showMicPick = false;
-  }
+// A microphone result arrives over both the event stream and HTTP. Keep
+// the last real command available for correction across either delivery.
+function ignoreMicResult() {
+  voiceUi.transcribing = false;
+  voiceUi.composing = false;
+  voiceUi.heard = '';
+  voiceUi.outcome = '';
+  voiceUi.outcomeKind = '';
+  voiceUi.showMicPick = false;
   renderVoiceBar();
+  updateStatusPill();
+}
+
+function isQuietEntry(entry) {
+  return entry.status === 'No words detected' ||
+    (entry.transcript && entry.status !== 'Failed' && isNonverbalTranscript(entry.transcript));
 }
 
 function syncVoiceBarFromStreamEntry(entry) {
   if (!entry || entry.event !== 'voice.prompt') return;
+  if (isQuietEntry(entry)) return ignoreMicResult();
   clearTimeout(voiceUi.hideTimer);
   if (!entry.status) {
     if (entry.transcript) {
@@ -470,15 +473,6 @@ function syncVoiceBarFromStreamEntry(entry) {
     voiceUi.canUndo = true;
     voiceUi.showMicPick = false;
     scheduleVoiceIdleHide(10000);
-  } else if (entry.status === 'No words detected') {
-    voiceUi.transcribing = false;
-    voiceUi.composing = false;
-    voiceUi.heard = 'No words detected — speak closer or check mic settings.';
-    voiceUi.outcome = 'No speech';
-    voiceUi.outcomeKind = 'warn';
-    voiceUi.canUndo = false;
-    voiceUi.showMicPick = true;
-    scheduleVoiceIdleHide(9000);
   } else if (entry.status === 'No action') {
     voiceUi.transcribing = false;
     voiceUi.composing = false;
@@ -684,10 +678,13 @@ midiSelect.addEventListener('change', () => {
 let replyTimer;
 function showCommandReply(data) {
   const response = String(data?.response || '').trim();
-  const transcript = String(data?.transcript || '').trim();
-  // Local transcription can return only sound labels instead of spoken words.
-  const noSpeech = /^(?:\([^()]+\)\s*)+$/.test(transcript)
-    || /^Transcript:\s*"\(no speech detected\)"/i.test(response);
+  const transcript = String(data?.transcript || response.match(/Transcript:\s*"([^"]*)"/i)?.[1] || '').trim();
+  if (isQuietEntry({ ...data, transcript }) || (!transcript && data?.filtered)) return ignoreMicResult();
+  if (transcript) {
+    voiceUi.heard = `“${transcript}”`;
+    voiceUi.lastTranscript = transcript;
+    voiceUi.showMicPick = false;
+  }
   voiceUi.transcribing = false;
   voiceUi.composing = false;
   clearTimeout(replyTimer);
@@ -697,12 +694,6 @@ function showCommandReply(data) {
     caption = 'Helium heard your request, but live DAW tool access isn’t enabled yet — open ⚙ Setup for details.';
     voiceUi.outcome = 'Tool access off (see Setup)';
     voiceUi.outcomeKind = 'warn';
-  } else if (noSpeech) {
-    caption = '';
-    voiceUi.heard = 'No words detected — speak closer or switch mic.';
-    voiceUi.outcome = 'No speech';
-    voiceUi.outcomeKind = 'warn';
-    voiceUi.showMicPick = true;
   } else if (data?.filtered) {
     caption = '';
     if (transcript) voiceUi.heard = `“${transcript}”`;
@@ -745,6 +736,7 @@ function connectWs() {
 
     if (msg.type === 'state') {
       if (typeof msg.quickVoice === 'boolean') ears.quickVoice = msg.quickVoice;
+      if (msg.preserveHumTiming) preserveHumTiming = true;
       // Apply the studio default once, without replacing a browser preference
       // or switching an active mic when the socket reconnects.
       if (!state && !micModeChosen && Object.hasOwn(MIC_MODE_PILL, msg.defaultMicMode)) {
@@ -903,6 +895,10 @@ function showVoiceEntry(entry) {
   if (!entry?.status || entry.event !== 'voice.prompt') return;
   if (Number(latestVoice.dataset.id) > entry.id) return;
   latestVoice.dataset.id = String(entry.id);
+  if (isQuietEntry(entry)) {
+    latestVoice.hidden = true;
+    return;
+  }
   const actions = formatIntentList(entry.intent);
   const outcome = entry.status === 'Applied' ? (actions || 'Applied') : entry.status;
   const words = entry.transcript ? `“${entry.transcript}”` : '';
@@ -996,12 +992,14 @@ function updateStreamCard(entry) {
   showVoiceEntry(entry);
   const existing = jsonLog.querySelector(`[data-entry-id="${entry.id}"]`);
   if (existing) {
-    existing.replaceWith(createLogCard(entry));
+    if (entry.event === 'voice.prompt' && isQuietEntry(entry)) existing.remove();
+    else existing.replaceWith(createLogCard(entry));
     fitLog();
   }
 }
 
 function renderStreamLog(entries) {
+  entries = entries.filter(entry => entry.event !== 'voice.prompt' || !isQuietEntry(entry));
   latestVoice.hidden = true;
   delete latestVoice.dataset.id;
   showVoiceEntry(entries.findLast(e => e.event === 'voice.prompt' && e.status));
@@ -1013,6 +1011,7 @@ function renderStreamLog(entries) {
 }
 
 function appendStreamCard(entry) {
+  if (entry.event === 'voice.prompt' && isQuietEntry(entry)) return;
   showVoiceEntry(entry);
   jsonLog.prepend(createLogCard(entry));
   while (jsonLog.children.length > 50) jsonLog.lastChild.remove();
@@ -1158,11 +1157,13 @@ function updateStatusPill() {
 }
 
 // Dual-Path Ears (Talk Audio -> Local Fast STT / Gemini Helium Audio + Hum-to-MIDI)
+let preserveHumTiming = false;
 const ears = new StudioEars({
   onSpeaking: (speaking) => audio.setSpeechDucking(speaking),
   getMicMode: () => micFilter.value || 'direct',
   getMicDeviceId: () => micDeviceSelect.value || micDeviceSelect.dataset.savedDevice || '',
   getBpm: () => state?.bpm || 122,
+  getTransportBeat: () => audio.state?.playing ? audio.transportBeat() : 0,
   onUploadState: ({ active, queued }) => {
     voiceUi.uploading = Boolean(active);
     voiceUi.pending = Number(queued) || 0;
@@ -1193,8 +1194,6 @@ const ears = new StudioEars({
     const data = await resp.json();
     if (signal.aborted) return;
     if (!resp.ok || !data.ok) throw new Error(data.error || 'Upload failed');
-    const words = data.transcript || data.response?.match(/Transcript:\s*"([^"]+)"/i)?.[1];
-    displayTranscript(words);
     showCommandReply(data);
   },
   onLevel: displayVoiceStatus,
@@ -1252,15 +1251,29 @@ const ears = new StudioEars({
     sendWs({ type: 'pitch_preview', ...noteObj });
   },
   onHumFinished: (notes) => {
-    interimCaption.textContent = `Sending ${notes.length} hummed notes to the studio…`;
+    if (!notes.length || !state || ws?.readyState !== WebSocket.OPEN) return;
+    const previous = state.tracks.topLine;
+    if (previous?.notes?.length) {
+      sendWs({ type: 'direct_tool', tool: 'session_save_take', args: { description: 'Before new hummed lead' } });
+    }
+    const instrument = previous?.inst || 'grand_piano';
+    // These are the pitches the mic just captured. Send them directly,
+    // without a second interpretation or snapping a sung accidental to key.
     sendWs({
-      type: 'voice_prompt',
-      transcript: `Transcribe my hummed melody (${notes.length} notes) onto topLine.`,
-      source: 'vocal_pitch_engine',
-      humNotes: notes,
+      type: 'direct_tool', tool: 'transcribe_vocal_melody',
+      args: { notes, track: 'topLine', instrument, snapToKey: false, preserveTiming: true },
     });
+    if (!preserveHumTiming && notes.some(n => !Number.isInteger(n.startBeat * 4) || !Number.isInteger(n.durationBeats * 4))) {
+      // Earlier servers snap transcription to sixteenths. Their piano roll
+      // already accepts exact beat positions, including on a running session.
+      const loop = (state.bars || 4) * 4;
+      const performed = notes.map(n => ({ ...n, startBeat: n.startBeat % loop }));
+      sendWs({ type: 'direct_tool', tool: 'compose_edit_notes', args: { track: 'topLine', notes: performed } });
+    }
+    const caption = `Hummed lead · ${notes.length} notes · ${instrument.replaceAll('_', ' ')}`;
+    interimCaption.textContent = caption;
     setTimeout(() => {
-      if (interimCaption.textContent.startsWith('Sending')) interimCaption.textContent = '';
+      if (interimCaption.textContent === caption) interimCaption.textContent = '';
     }, 3500);
   },
   onVocalStatus: (active, label) => {
