@@ -175,6 +175,20 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     }
   });
 
+  it('accepts a trailing Whisper comma without changing the visible transcript', async () => {
+    const session = new StudioSession();
+    const bridge = new AgyBridge(session);
+    for (const words of ['add a drum beat,', 'add a bassline,']) {
+      const micEntry = session.beginMicPrompt();
+      const result = await bridge.sendVoicePrompt(words, { quickVoice: true, micEntry });
+      assert.equal(result.direct, true);
+      assert.equal(session.finishMicPrompt(micEntry, result).status, 'Applied');
+      assert.equal(micEntry.transcript, words);
+    }
+    assert.equal(bridge.quickControl('Add a drum beat, then stop'), null);
+    assert.equal(bridge.quickControl('Play?'), null);
+  });
+
   it('interprets spoken tempo changes relative to the current beat with undo', async () => {
     const session = new StudioSession();
     const bridge = new AgyBridge(session);
