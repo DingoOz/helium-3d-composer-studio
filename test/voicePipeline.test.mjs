@@ -345,6 +345,18 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(chatter.status, 'No action');
   });
 
+  it('uses a shorter pause only for brief hands-free commands in quick mode', () => {
+    const voice = Float32Array.from({ length: 1536 }, (_, i) => 0.06 * Math.sin(i / 30));
+    const silent = new Float32Array(1536);
+    for (const [quick, count, end] of [[true, 10, 25], [false, 10, 38], [true, 90, 38]]) {
+      const segments = new SpeechSegments(48000, quick);
+      for (let i = 0; i < count; i++) segments.push(voice);
+      for (let i = 1; i < end; i++) assert.equal(segments.push(silent), null);
+      assert.equal(segments.push(silent).length, count + 8);
+      assert.equal(segments.finish(), null);
+    }
+  });
+
   it('separates quiet phrases, keeps the lead-in, and waits through long silence', () => {
     const segments = new SpeechSegments();
     const silent = new Float32Array(1536);
