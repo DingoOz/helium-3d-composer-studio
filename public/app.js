@@ -576,6 +576,7 @@ const tutorials = new StudioTutorials(tutorialPanelEl, {
   onToggle: (open) => {
     btnTutorial?.classList.toggle('active', open);
     btnTutorial?.setAttribute('aria-expanded', String(open));
+    if (open) clearHumTiming();
   },
   onSendPrompt: async (prompt) => {
     await ensureAudioUnlocked();
@@ -745,12 +746,12 @@ function connectWs() {
       }
       if (state?.playing && !msg.data.playing) cancelVocalCountIn();
       state = msg.data;
-      syncHumTiming();
       audio.updateState(state);
       visualizer?.updateVisualState(state.visuals);
       syncVisualsPanel(state.visuals);
       renderSessionHeader();
       renderHistoryControls();
+      syncHumTiming();
       renderTracks();
       drawer.updateState(state);
       performanceStudio.sync();
@@ -792,9 +793,8 @@ function connectWs() {
   };
 
   ws.onclose = () => {
-    lastHum = null;
-    humTiming.hidden = true;
     cancelVocalCountIn();
+    clearHumTiming();
     ears.stopSpeech(false);
     statusDot.className = 'status-dot';
     statusText.textContent = 'Reconnecting to studio server…';
@@ -806,6 +806,8 @@ const performanceStudio = initPerformance(audio, sendWs, () => state, updateStat
 function sendWs(payload) {
   if (payload.type === 'voice_prompt') payload.performance = performanceStudio.enabled;
   if (ws && ws.readyState === WebSocket.OPEN) {
+    // Retire the comparison before the cleared project comes back over the socket.
+    if (payload.tool === 'session_control' && payload.args?.clearAll) clearHumTiming();
     ws.send(JSON.stringify(payload));
   }
 }
@@ -1163,6 +1165,11 @@ function updateStatusPill() {
 // Dual-Path Ears (Talk Audio -> Local Fast STT / Gemini Helium Audio + Hum-to-MIDI)
 let preserveHumTiming = false;
 let lastHum = null;
+
+function clearHumTiming() {
+  lastHum = null;
+  humTiming.hidden = true;
+}
 
 // The comparison belongs to this take in this tab. Only offer it while
 // the server still has that performance, including after an undo or redo.
