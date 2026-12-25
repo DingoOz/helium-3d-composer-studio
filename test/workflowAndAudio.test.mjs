@@ -11,6 +11,26 @@ import { audibleTracks, encodeAudioBufferToWav, createZipArchive } from '../publ
 import { StudioAudioEngine } from '../public/audioEngine.js';
 
 describe('Issues #4, #5, #11, #13, #14: MIDI/WAV Export, Quantization, Piano Roll Sync, Auto-Save & Presets', () => {
+  it('retires the audio graph, queued voices and outgoing MIDI on Start Over', () => {
+    const engine = new StudioAudioEngine();
+    const events = [];
+    engine.state = { playing: true, tracks: { lead: { midiChannel: 4 } } };
+    engine.pendingState = { playing: true };
+    engine.ctx = { close: async () => events.push('close') };
+    engine.analyser = { disconnect: () => events.push('disconnect') };
+    engine.selectedMidiOutput = { clear: () => events.push('clear'), send: event => events.push(event) };
+    engine.ticker = { stop: () => events.push('stop') };
+    engine.trackBusses.set('lead', {});
+    engine.activeVoices.push({});
+    engine.silence();
+    assert.deepEqual(events, ['stop', 'disconnect', 'close', 'clear', [0xb3, 120, 0]]);
+    assert.equal(engine.ctx, null);
+    assert.equal(engine.state, null);
+    assert.equal(engine.pendingState, null);
+    assert.equal(engine.activeVoices.length, 0);
+    assert.equal(engine.trackBusses.size, 0);
+  });
+
   it('stops the current vocal loop on pause while keeping the take for playback', () => {
     const engine = new StudioAudioEngine();
     const tracks = { vocals: { name: 'vocals', role: 'vocals', notes: [] } };
