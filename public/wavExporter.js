@@ -172,7 +172,12 @@ export async function renderSessionOffline(
   const bars = Math.max(1, Number(state?.bars) || 4);
   const secPerBeat = 60 / bpm;
   const loopSec = bars * 4 * secPerBeat;
-  const totalSec = loopSec * Math.max(1, loops) + 1.2; // tail for reverb/delay decay
+  const sections = StudioAudioEngine.loopSong(state);
+  const passes = Math.max(1, Math.floor(loops) || 1) * Math.max(1, sections.length);
+  const totalSec = loopSec * passes + 1.2; // tail for reverb/delay decay
+  if (totalSec * sampleRate > 32_000_000) {
+    throw new RangeError('WAV is too long to render safely. Choose fewer repeats or switch to Loop.');
+  }
   const totalSamples = Math.ceil(totalSec * sampleRate);
 
   const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -195,8 +200,15 @@ export async function renderSessionOffline(
     renderer._getOrCreateTrackBus(track);
   }
 
-  for (let rep = 0; rep < Math.max(1, loops); rep++) {
+  for (let rep = 0; rep < passes; rep++) {
     const repStart = rep * loopSec;
+    if (sections.length) {
+      const name = sections[rep % sections.length];
+      const steps = bars * 16;
+      for (let step = 0; step < steps; step++) {
+        renderer._scheduleSectionStep(name, step, steps, repStart + step * secPerBeat / 4);
+      }
+    }
     for (const track of tracks) {
       if (track.role === 'vocals' && vocalBuffer) {
         const bus = renderer._getOrCreateTrackBus(track);
