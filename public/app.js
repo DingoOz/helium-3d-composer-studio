@@ -1,6 +1,7 @@
 // Main frontend controller for Helium · 3D Composer Studio
 import { initPerformance } from './performance.js';
 import { StudioAudioEngine } from './audioEngine.js';
+import { recordingBank } from './sampleBank.js';
 import { StudioVisualizer, VISUAL_PALETTES } from './visualizer.js';
 import { StudioEars, canUseLocalVoice } from './ears.js';
 import { StudioDrawer } from './studioDrawer.js';
@@ -618,6 +619,10 @@ const drawer = new StudioDrawer(studioDrawerEl, {
   },
   onDirectTool: (tool, args) => {
     ensureAudioUnlocked();
+    if (args.instrument && audio.acoustic && !recordingBank({ inst: args.instrument }, false)) {
+      midiSelect.value = 'patches';
+      applySound();
+    }
     sendWs({ type: 'direct_tool', tool, args });
   },
   onLoadDrumSample: async (midi, buf) => {
@@ -648,6 +653,11 @@ const audio = new StudioAudioEngine({
   },
 });
 
+audio.onSampleError = (message) => {
+  interimCaption.textContent = message;
+  console.warn(message);
+};
+
 async function ensureAudioUnlocked() {
   if (!audioUnlocked) {
     await audio.init();
@@ -667,18 +677,29 @@ document.addEventListener('click', () => {
 }, { once: true, capture: true });
 
 async function refreshMidiOutputs() {
+  const choice = () => audio.selectedMidiOutput ? 'midi:' + audio.selectedMidiOutput.id : audio.acoustic ? 'acoustic' : 'patches';
+  const discover = midiSelect.value === 'devices';
+  midiSelect.value = choice();
+  renderTracks();
+  if (!discover) return;
   const outputs = await audio.listMidiOutputs();
-  midiSelect.innerHTML = '<option value="">MIDI Out: Built-in Web Audio</option>';
-  for (const out of outputs) {
-    const opt = document.createElement('option');
-    opt.value = out.id;
-    opt.textContent = `MIDI Out: ${out.name}`;
-    midiSelect.appendChild(opt);
-  }
+  for (const option of [...midiSelect.options]) if (option.value.startsWith('midi:')) option.remove();
+  for (const out of outputs) midiSelect.add(new Option('MIDI · ' + out.name, 'midi:' + out.id));
+  if (audio.selectedMidiOutput && !outputs.some(out => out.id === audio.selectedMidiOutput.id)) audio.selectMidiOutput('');
+  midiSelect.value = choice();
+  interimCaption.textContent = outputs.length ? 'Choose a MIDI output from the sound menu.' : 'No MIDI outputs available.';
+}
+
+function applySound() {
+  const id = midiSelect.value;
+  audio.selectMidiOutput(id.startsWith('midi:') ? id.slice(5) : '');
+  audio.setAcoustic(id === 'acoustic');
+  refreshMidiOutputs();
 }
 
 midiSelect.addEventListener('change', () => {
-  audio.selectMidiOutput(midiSelect.value);
+  if (midiSelect.value === 'devices') refreshMidiOutputs();
+  else applySound();
 });
 
 let replyTimer;
@@ -1019,6 +1040,14 @@ function appendStreamCard(entry) {
   fitLog();
 }
 
+function soundLabel(track) {
+  if (track.role === 'vocals') return 'Vocal loop';
+  const bank = recordingBank(track, audio.acoustic);
+  if (bank && audioUnlocked && !audio.samples.has(bank)) return 'Synth fallback';
+  const names = { upright: 'Upright bass', drums: 'Drum kit', guitar: 'Nylon guitar', strings: 'Strings', piano: 'Grand piano' };
+  return names[bank] || (track.inst || track.role).replaceAll('_', ' ');
+}
+
 function renderTracks() {
   if (!state) return;
   const tracks = Object.values(state.tracks || {});
@@ -1054,7 +1083,7 @@ function renderTracks() {
         </div>
       </div>
       <div class="track-row">
-        <span class="track-inst">${tr.role === 'vocals' ? 'Vocal loop' : escapeHtml(tr.inst.replace(/_/g, ' '))}</span>
+        <span class="track-inst" title="Saved patch · ${escapeHtml(tr.inst || tr.role)}">${escapeHtml(soundLabel(tr))}</span>
         <span class="track-meta">${escapeHtml(meta)}</span>
       </div>
     `;

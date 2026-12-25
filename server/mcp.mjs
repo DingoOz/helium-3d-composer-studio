@@ -25,7 +25,7 @@ export const DAW_TOOLS = [
       properties: {
         instrument: {
           type: 'string',
-          enum: ['disco_piano', 'organ', 'electric_piano', 'fm_rhodes', 'disco_strings', 'juno_pad', 'warm_pad'],
+          enum: ['disco_piano', 'grand_piano', 'nylon_guitar', 'studio_strings', 'organ', 'electric_piano', 'fm_rhodes', 'disco_strings', 'juno_pad', 'warm_pad'],
           description: 'Synth patch for the chords (default: disco_piano).',
         },
         track: {
@@ -130,8 +130,8 @@ export const DAW_TOOLS = [
       properties: {
         instrument: {
           type: 'string',
-          enum: ['disco_bass', 'synth_bass', 'acid_bass', 'slap_bass'],
-          description: 'Bass synth patch (default: disco_bass).',
+          enum: ['disco_bass', 'upright_bass', 'synth_bass', 'acid_bass', 'slap_bass'],
+          description: 'Use upright_bass for recorded acoustic bass. Default is disco_bass.',
         },
         track: { type: 'string', description: 'Track name (default: bass).' },
         style: {
@@ -205,6 +205,9 @@ export const DAW_TOOLS = [
           type: 'string',
           enum: [
             'disco_piano',
+            'grand_piano',
+            'nylon_guitar',
+            'studio_strings',
             'organ',
             'electric_piano',
             'fm_rhodes',
@@ -212,6 +215,7 @@ export const DAW_TOOLS = [
             'juno_pad',
             'warm_pad',
             'disco_bass',
+            'upright_bass',
             'synth_bass',
             'acid_bass',
             'slap_bass',
@@ -262,15 +266,15 @@ export const DAW_TOOLS = [
   {
     name: 'transcribe_vocal_melody',
     description:
-      'Transcribe a hummed/sung melody or explicit lead melody onto a track (default: topLine with lead_synth), quantized to the session beat grid.',
+      'Transcribe a hummed/sung melody or explicit lead melody onto a track (default: topLine with grand_piano), quantized to the session beat grid.',
     inputSchema: {
       type: 'object',
       properties: {
         track: { type: 'string', description: 'Target track name (default: topLine).' },
         instrument: {
           type: 'string',
-          enum: ['lead_synth', 'sparkle_arp', 'organ', 'electric_piano'],
-          description: 'Lead synth patch (default: lead_synth).',
+          enum: ['grand_piano', 'nylon_guitar', 'studio_strings', 'fm_rhodes', 'lead_synth', 'sparkle_arp', 'organ', 'electric_piano'],
+          description: 'Lead patch (default: grand_piano).',
         },
         snapToKey: { type: 'boolean', description: 'Snap notes to current key (default: true).' },
         notes: {

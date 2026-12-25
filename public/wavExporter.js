@@ -1,6 +1,7 @@
 // Faster-than-realtime OfflineAudioContext Stereo WAV Mixdown + Individual Stems (.zip)
 // + Standard MIDI (.mid) Export helper for Helium · 3D Composer Studio (#11)
 import { StudioAudioEngine } from './audioEngine.js';
+import { loadSamples } from './sampleBank.js';
 
 export function encodeAudioBufferToWav(audioBuffer) {
   const numChannels = Math.min(2, audioBuffer.numberOfChannels || 2);
@@ -165,7 +166,7 @@ export function audibleTracks(state) {
 
 export async function renderSessionOffline(
   state,
-  { onlyTrackName = null, loops = 1, vocalBuffer = null, vocalMeta = null, customDrumSamples = null, sampleRate = 44100 } = {},
+  { onlyTrackName = null, loops = 1, vocalBuffer = null, vocalMeta = null, customDrumSamples = null, sampleRate = 44100, acoustic = true } = {},
 ) {
   const bpm = Math.max(50, Math.min(200, Number(state?.bpm) || 122));
   const bars = Math.max(1, Number(state?.bars) || 4);
@@ -178,7 +179,9 @@ export async function renderSessionOffline(
   const offlineCtx = new OfflineCtx(2, totalSamples, sampleRate);
 
   const renderer = new StudioAudioEngine();
+  renderer.acoustic = acoustic;
   renderer.ctx = offlineCtx;
+  renderer.samples = await loadSamples(offlineCtx);
   renderer.state = structuredClone(state);
   if (customDrumSamples) {
     renderer.customDrumSamples = new Map(customDrumSamples);
@@ -231,6 +234,7 @@ export async function exportStereoWavMixdown(state, audioEngine, loops = 1) {
     vocalBuffer: await audioEngine?.prepareVocal?.(state) ?? audioEngine?.vocalBuffer ?? null,
     vocalMeta: audioEngine?.vocalMeta || null,
     customDrumSamples: audioEngine?.customDrumSamples || null,
+    acoustic: audioEngine?.acoustic ?? true,
   });
   const wavBytes = encodeAudioBufferToWav(rendered);
   const slug = `${state.session || 'studio'}-${state.style || 'jam'}`
@@ -255,6 +259,7 @@ export async function exportIndividualStemsZip(state, audioEngine, loops = 1) {
       vocalBuffer: await audioEngine?.prepareVocal?.(state) ?? audioEngine?.vocalBuffer ?? null,
       vocalMeta: audioEngine?.vocalMeta || null,
       customDrumSamples: audioEngine?.customDrumSamples || null,
+      acoustic: audioEngine?.acoustic ?? true,
     });
     files.push({
       name: `${track.name}.wav`,

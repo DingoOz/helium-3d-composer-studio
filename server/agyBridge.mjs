@@ -509,6 +509,22 @@ export class AgyBridge {
       return edit(() => this.session.setPatch({ track: matches[0], muted }),
         `${muted ? 'Muted' : 'Unmuted'} ${mute[2]}.`);
     }
+    const part = /^(mute|unmute) (?:the )?(piano|guitar|strings)$/.exec(command);
+    if (part && tracks[part[2]]?.role === 'harmony') {
+      return edit(() => this.session.setPatch({ track: part[2], muted: part[1] === 'mute' }),
+        (part[1] === 'mute' ? 'Muted ' : 'Unmuted ') + part[2] + '.');
+    }
+    const acoustic = /^(add|bring in|play|switch(?: the chords)? to) (?:a |an |some |the )?(?:grand |acoustic |nylon |studio )?(piano|guitar|strings)$/.exec(command);
+    if (acoustic) {
+      const name = acoustic[2];
+      const instrument = { piano: 'grand_piano', guitar: 'nylon_guitar', strings: 'studio_strings' }[name];
+      if (acoustic[1].startsWith('switch')) {
+        if (tracks.harmony?.role !== 'harmony') return null;
+        return edit(() => this.session.setPatch({ track: 'harmony', instrument }), 'Chords on ' + name + '.');
+      }
+      if (tracks[name] && tracks[name].role !== 'harmony') return null;
+      return edit(() => this.session.generateHarmony({ track: name, instrument }), 'Added ' + name + '.');
+    }
     const vocal = /^(dry|tune|harmony|vocoder) vocals?$/.exec(command);
     if (vocal) return edit(() => this.session.setPatch({
       track: 'vocals', fx: { vocalMode: vocal[1] },
@@ -534,10 +550,13 @@ export class AgyBridge {
         return `Drums playing (${result.drumKit}, ${result.noteCount} notes).`;
       };
     }
-    if (/^(?:add|try|play|bring in) (?:a |the |some )?bass(?: ?line)?$/.test(command)) {
+    const bass = /^(?:add|try|play|bring in) (?:an? |the |some )?(?:(upright|acoustic|double|synth) )?bass(?: ?line)?$/.exec(command);
+    if (bass) {
       if (tracks.bass && tracks.bass.role !== 'bass') return null;
+      const instrument = bass[1] === 'synth' ? 'synth_bass'
+        : bass[1] ? 'upright_bass' : (tracks.bass?.inst ?? 'upright_bass');
       return () => {
-        const result = this.session.generateBassline({ instrument: tracks.bass?.inst });
+        const result = this.session.generateBassline({ instrument });
         return `Bass playing (${result.inst}, ${result.noteCount} notes).`;
       };
     }
@@ -606,7 +625,7 @@ export class AgyBridge {
           `[LIVE HUMMED MELODY at ${streamEntry.t}]`,
           transcript ? `User note: "${transcript}"` : 'The user hummed a melody into the studio mic.',
           `Captured quantized pitch list: ${JSON.stringify(humNotes)}`,
-          `Call transcribe_vocal_melody on the helium-daw MCP server to add this melody to the live loop (track "topLine", instrument "lead_synth" unless they asked otherwise).`,
+          `Call transcribe_vocal_melody on the helium-daw MCP server to add this melody to the live loop (track "topLine", instrument "grand_piano" unless they asked otherwise).`,
         ].join('\n')
       : [
           `[STUDIO MIC at ${streamEntry.t}] "${transcript}"`,
