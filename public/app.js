@@ -14,6 +14,8 @@ import {
 
 const canvas = document.getElementById('scene-canvas');
 const sessionBadge = document.getElementById('session-badge');
+const tempoSlider = document.getElementById('tempo-slider');
+const tempoReadout = document.getElementById('tempo-readout');
 const sessionMeta = document.getElementById('session-meta');
 const jsonLog = document.getElementById('json-log');
 const jsonPanel = document.getElementById('json-panel');
@@ -967,6 +969,8 @@ function connectWs() {
     cancelVocalCountIn();
     clearHumTiming();
     ears.stopSpeech(false);
+    tempoEditing = false;
+    tempoSlider.disabled = true;
     statusDot.className = 'status-dot';
     statusText.textContent = 'Reconnecting to studio server…';
     setTimeout(connectWs, 1500);
@@ -1016,8 +1020,63 @@ function formatJsonHtml(obj) {
     .replace(/: (-?\d+(\.\d+)?)/g, ': <span class="n">$1</span>');
 }
 
+let tempoEditing = false;
+let tempoSaving = false;
+
+function displayTempo(bpm) {
+  tempoSlider.value = String(bpm);
+  tempoReadout.value = tempoSlider.value + ' BPM';
+  tempoSlider.setAttribute('aria-valuetext', tempoReadout.value);
+}
+
+// Preview the number locally. A drag commits once, so Undo returns to
+// the starting tempo instead of walking through every pixel on the way.
+tempoSlider.addEventListener('input', () => {
+  tempoEditing = true;
+  displayTempo(tempoSlider.valueAsNumber);
+});
+tempoSlider.addEventListener('pointercancel', () => {
+  tempoEditing = false;
+  if (state) displayTempo(state.bpm);
+});
+tempoSlider.addEventListener('change', async () => {
+  tempoEditing = false;
+  const bpm = tempoSlider.valueAsNumber;
+  if (!state || tempoSaving || bpm === state.bpm) return;
+  if (ws?.readyState !== WebSocket.OPEN) return displayTempo(state.bpm);
+  if (state.tempoKeepsNotes || !Object.keys(state.tracks).length) {
+    sendWs({ type: 'direct_tool', tool: 'session_control', args: { bpm } });
+    return;
+  }
+  // Older running servers regenerate edited parts on a tempo command.
+  // Use their undoable project restore until the next server upgrade.
+  const before = state;
+  tempoSaving = tempoSlider.disabled = true;
+  try {
+    const response = await fetch('/api/session/export', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Cannot read the current project.');
+    const project = await response.json();
+    if (before !== state || project.musicalState.bpm !== before.bpm || ws?.readyState !== WebSocket.OPEN) {
+      throw new Error('The session changed. Try the tempo again.');
+    }
+    project.musicalState.bpm = bpm;
+    const result = await fetch('/api/session/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(project),
+    });
+    if (!result.ok || !(await result.json()).ok) throw new Error('Unable to change tempo.');
+  } catch (err) {
+    interimCaption.textContent = err.message;
+    displayTempo(state.bpm);
+  } finally {
+    tempoSaving = false;
+    tempoSlider.disabled = ws?.readyState !== WebSocket.OPEN;
+  }
+});
+
 function renderSessionHeader() {
   if (!state) return;
+  tempoSlider.disabled = tempoSaving || ws?.readyState !== WebSocket.OPEN;
+  if (!tempoEditing) displayTempo(state.bpm);
   const chords = (state.progression || []).map((p) => p.chord).join(' → ') || 'empty';
   sessionBadge.textContent = `${state.session} · ${state.bpm} BPM · ${state.style}`;
   const audible = !choosingInstrument && state.playing;

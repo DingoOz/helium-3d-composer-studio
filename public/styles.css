@@ -119,6 +119,34 @@ body.projection-mode .mic-popover {
   flex-wrap: wrap;
 }
 
+.tempo-control {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 11px;
+  font: 11px var(--mono);
+  background: var(--glass);
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  border-radius: 999px;
+}
+
+#tempo-slider {
+  width: clamp(90px, 9vw, 152px);
+  height: 23px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--cyan);
+  touch-action: pan-y;
+}
+
+#tempo-slider:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+#tempo-readout { min-width: 7ch; text-align: right; color: var(--cyan); font-weight: 700; }
+@media (max-width: 1180px) {
+  .tempo-control { padding: 2px 8px; gap: 5px; }
+  .tempo-control span { display: none; }
+}
+
 .control-group {
   display: inline-flex;
   align-items: center;

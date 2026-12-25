@@ -20,6 +20,11 @@
         </div>
 
         <div class="controls-bar">
+          <label class="tempo-control" for="tempo-slider" title="Tempo from 50 to 200 BPM. Use the arrow keys for single beats.">
+            <span>Tempo</span>
+            <input id="tempo-slider" aria-label="Tempo in beats per minute" type="range" min="50" max="200" value="122" step="1" disabled />
+            <output id="tempo-readout" for="tempo-slider">122 BPM</output>
+          </label>
           <div class="control-group" aria-label="Transport and history">
             <button id="btn-play" class="pill-btn" title="Play or pause (Shift+Space)" aria-keyshortcuts="Shift+Space" disabled>Play</button>
             <button id="btn-undo" class="pill-btn" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
