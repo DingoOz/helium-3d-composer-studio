@@ -854,6 +854,7 @@ export class StudioSession extends EventEmitter {
     track = 'topLine',
     instrument = 'grand_piano',
     snapToKey = true,
+    preserveTiming = false,
   } = {}) {
     this.pushHistory(`Transcribe melody (${track})`);
     const quantized = quantizeTranscribedNotes(
@@ -862,6 +863,7 @@ export class StudioSession extends EventEmitter {
       this.state.bpm,
       this.state.session,
       snapToKey,
+      preserveTiming,
     );
     const tr = this.ensureTrack(track, {
       role: 'lead',

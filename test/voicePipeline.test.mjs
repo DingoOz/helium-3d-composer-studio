@@ -7,8 +7,94 @@ import { DAW_TOOLS } from '../server/mcp.mjs';
 import { loadLocalConfig, saveLocalConfig } from '../server/setup.mjs';
 import { AgyBridge, isCasualChatter } from '../server/agyBridge.mjs';
 import { buildVoxtypeArgs, cleanTranscriptOutput, defaultSttTimeoutMs, detectLocalStt, transcribeLocalAudio } from '../server/stt.mjs';
-import { buildMicConstraints, canUseLocalVoice, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
+import { alignHumTiming, buildMicConstraints, canUseLocalVoice, computeFrameStats, detectPitchHz, normalizeSpeechPcm, SpeechSegments, StudioEars } from '../public/ears.js';
 import { StudioAudioEngine } from '../public/audioEngine.js';
+
+describe('Hum timing', () => {
+  const attacks = times => times.map(startBeat => ({ startBeat, durationBeats: 0.375 }));
+  const starts = notes => notes.map(note => note.startBeat);
+
+  it('trims the wait for the first pitch only when stopped', () => {
+    assert.deepEqual(alignHumTiming([]), []);
+    const late = attacks([3.14]);
+    assert.deepEqual(alignHumTiming(late), attacks([0]));
+    assert.deepEqual(alignHumTiming(late, { playing: true }), attacks([3]));
+    assert.deepEqual(alignHumTiming(attacks([2.91]), { playing: true }), attacks([3]));
+    assert.deepEqual(alignHumTiming(attacks([3.53]), { playing: true }), attacks([3.5]));
+  });
+
+  it('corrects rushing, dragging and changing speed over a phrase', () => {
+    for (const times of [
+      [0.86, 1.73, 2.52, 3.4, 4.27, 5.15],
+      [1.17, 2.39, 3.52, 4.68, 5.88, 7.07],
+      [1.19, 2.35, 3.42, 4.46, 5.43, 6.35, 7.19, 8],
+      [0.98, 1.85, 3.13, 3.9],
+    ]) {
+      const notes = attacks([0, ...times]);
+      assert.deepEqual(starts(alignHumTiming(notes)), notes.map((_, i) => i));
+    }
+  });
+
+  it('fits mixed lengths while preserving breaths, dynamics and the untouched take', () => {
+    const notes = attacks([2.47, 3.01, 4.13, 4.69, 5.84, 8.07])
+      .map((note, i) => ({ ...note, velocity: 0.4 + i / 10, midi: 60 }));
+    const before = structuredClone(notes);
+    const result = alignHumTiming(notes, { playing: true });
+    assert.deepEqual(starts(result), [2.5, 3, 4, 4.5, 5.5, 7.5]);
+    assert.ok(result[4].durationBeats < 0.5);
+    const performance = events => events.map(({ midi, velocity }) => [midi, velocity]);
+    assert.deepEqual(performance(result), performance(before));
+    assert.deepEqual(notes, before);
+  });
+
+  it('keeps clean pickups, syncopation, quick subdivisions and triplets', () => {
+    const clean = attacks([1.25, 2, 2.75, 3.5, 4.25]);
+    assert.deepEqual(alignHumTiming(clean, { playing: true }), clean);
+    assert.deepEqual(starts(alignHumTiming(attacks([4.06, 4.31, 4.58, 4.85, 5.12]))), [0, 0.25, 0.5, 0.75, 1]);
+    assert.deepEqual(starts(alignHumTiming(attacks([0, 0.333, 0.666, 1, 1.333, 1.667, 2]))),
+      [0, 0.333, 0.667, 1, 1.333, 1.667, 2]);
+  });
+
+  it('keeps a repeated subdivision when the singer drifts a little fast or slow', () => {
+    for (const step of [0.25, 1 / 3, 0.5, 0.75, 1]) {
+      for (const pace of [0.92, 1.08]) {
+        const offsets = [0, 0.038, -0.045, 0.045, -0.009, 0.017, -0.01, 0.015];
+        const times = offsets.map((error, i) => step * i * pace + error);
+        const result = alignHumTiming(attacks(times));
+        assert.deepEqual(starts(result), times.map((_, i) => Number((i * step).toFixed(3))));
+      }
+    }
+  });
+
+  it('never merges fast attacks or sustains a note past the next attack', () => {
+    const notes = attacks([0, 0.12, 0.26, 0.51, 0.97]);
+    const result = alignHumTiming(notes);
+    assert.equal(result.length, notes.length);
+    for (const [i, note] of result.entries()) {
+      assert.ok(note.durationBeats >= 0.125);
+      if (i) assert.ok(result[i - 1].startBeat + result[i - 1].durationBeats <= note.startBeat + 1e-9);
+    }
+  });
+
+  it('fits at the capture BPM before the session wraps an early entrance across the loop', () => {
+    for (const bpm of [60, 110, 180]) {
+      const session = new StudioSession();
+      session.sessionControl({ bpm });
+      const ears = new StudioEars({ getBpm: () => bpm });
+      ears.humStartBeat = session.state.bars * 4 - 0.11;
+      ears.currentMidi = 60;
+      ears.humLevel = 0.08;
+      for (const beat of [0, 0.88, 1.8, 2.7]) {
+        ears.currentNoteStart = beat * 60000 / bpm;
+        ears._commitCurrentNote(ears.currentNoteStart + 200);
+      }
+      const corrected = alignHumTiming(ears.capturedNotes, { playing: true });
+      const take = session.transcribeVocalMelody({ notes: corrected, preserveTiming: true, snapToKey: false });
+      assert.deepEqual(starts(take.notes), [0, 1, 2, 3]);
+      assert.equal(session.state.bpm, bpm);
+    }
+  });
+});
 
 describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Step Streaming', () => {
   const missingBin = fileURLToPath(new URL('./missing-agy-executable', import.meta.url));
@@ -118,6 +204,12 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
   });
 
   it('cleans noise labels and silence hallucinations without rewriting musical requests', () => {
+    for (const text of ['Mm.', 'Mmm...', 'Uh-huh.', 'Hm, hm.', 'um…', '[noise] Mm.', '(humming)', '…']) {
+      assert.equal(cleanTranscriptOutput(text), '', text);
+    }
+    for (const text of ['Stop.', 'Mute.', 'Undo', 'Um, add a bass line.', 'Hum this', 'A', 'M']) {
+      assert.equal(cleanTranscriptOutput(text), text);
+    }
     assert.equal(cleanTranscriptOutput('(gasping) [BLANK_AUDIO] (silence)'), '');
     assert.equal(cleanTranscriptOutput('Thanks for watching!'), '');
     assert.equal(cleanTranscriptOutput('Thank you for watching.'), '');
@@ -284,6 +376,73 @@ describe('Issues #1, #2, #3: Local STT, Silence/Chatter Pre-Filter, and Live Ste
     assert.equal(streamEvents.length, 1);
     assert.equal(streamEvents[0].event, 'voice.prompt');
     assert.equal(streamEvents[0].intent.action, 'chatter.ignored');
+  });
+
+  it('requires sustained voice confidence before showing speech or ducking playback', () => {
+    const segments = new SpeechSegments(48000, true);
+    const signal = new Float32Array(1536).fill(0.06);
+    const quiet = new Float32Array(1536);
+    for (let i = 0; i < 240; i++) {
+      // A loud background with one isolated high score every 12 frames.
+      assert.equal(segments.push(signal, i % 12 ? 0.22 : 0.95), null);
+      assert.equal(segments.speaking, false);
+      assert.equal(segments.duckCandidate, false);
+    }
+    for (let i = 0; i < 6; i++) segments.push(i % 2 ? signal : quiet, 0.94);
+    assert.equal(segments.speaking, true);
+    for (let i = 0; i < 24; i++) assert.equal(segments.push(quiet, 0.01), null);
+    assert.ok(segments.push(quiet, 0.01));
+    assert.equal(segments.speaking, false);
+  });
+
+  it('keeps performed timing across a loop boundary and defaults other transcriptions to the grid', () => {
+    const ears = new StudioEars({ getBpm: () => 120 });
+    const session = new StudioSession();
+    ears.humStartBeat = session.state.bars * 4 - 0.05;
+    ears.humStartTime = 1000;
+    ears.currentNoteStart = 1081;
+    ears.currentMidi = 60;
+    ears.humLevel = 0.1;
+    ears._commitCurrentNote(1278);
+    const notes = ears.capturedNotes;
+    const take = session.transcribeVocalMelody({ notes, preserveTiming: true, snapToKey: false });
+    assert.equal(take.notes[0].startBeat, 0.112);
+    assert.equal(take.notes[0].durationBeats, 0.394);
+    const regular = session.transcribeVocalMelody({ notes });
+    assert.equal(regular.notes[0].startBeat, 0);
+    assert.equal(regular.notes[0].durationBeats, 0.5);
+  });
+
+  it('discards an unfinished hum and stops the microphone when cancelled', () => {
+    let stopped = 0;
+    const ears = new StudioEars({ onHumFinished: () => assert.fail('cancelled hum was submitted') });
+    ears.micStream = { getTracks: () => [{ stop: () => stopped++ }] };
+    ears.humActive = true;
+    ears.capturedNotes = [{ midi: 60 }];
+    ears.stopHum(false);
+    assert.equal(stopped, 1);
+    assert.equal(ears.humActive, false);
+    assert.deepEqual(ears.capturedNotes, []);
+  });
+
+  it('preserves a held hum across pitch dropouts, with the original onset, end and dynamics', () => {
+    function capture(level) {
+      const ears = new StudioEars({ getBpm: () => 120 });
+      ears.humStartBeat = 3.25;
+      ears.humStartTime = 1000;
+      for (const ms of [1000, 1060, 1200, 1230, 1260, 1340, 1390, 1440, 1500, 1600]) {
+        const pitch = ms === 1230 || ms >= 1500 ? null : ms === 1340 || ms === 1390 ? 440 : 220;
+        ears._trackHum(pitch, ms, level);
+      }
+      assert.equal(ears.capturedNotes.length, 1);
+      const [note] = ears.capturedNotes;
+      assert.equal(note.midi, 57);
+      assert.equal(note.startBeat, 3.25);
+      assert.equal(note.durationMs, 500);
+      assert.equal(note.durationBeats, 1);
+      return note.velocity;
+    }
+    assert.ok(capture(0.035) < capture(0.12));
   });
 
   it('tracks the hummed pitch instead of later multiples of the fundamental period', () => {
